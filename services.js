@@ -15,10 +15,10 @@ const isbnOf = q => { const s = q.replace(/[\s-]/g, '').toUpperCase(); return /^
 
 async function googleSearch(q) {
   const key = store.get('googleKey', '');
-  const j = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=20${key ? '&key=' + encodeURIComponent(key) : ''}`);
+  const j = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=20&country=ES${key ? '&key=' + encodeURIComponent(key) : ''}`);
   return (j.items || []).map(x => {
     const v = x.volumeInfo || {}, ids = v.industryIdentifiers || [];
-    return { title: v.title, authors: v.authors || [], publisher: v.publisher || '', year: (v.publishedDate || '').slice(0, 4), pages: v.pageCount || '', isbn: (ids.find(i => i.type === 'ISBN_13') || ids.find(i => i.type === 'ISBN_10') || {}).identifier || '', language: lang(v.language), synopsis: v.description || '', cover: (v.imageLinks?.thumbnail || '').replace('http:', 'https:') };
+    return { title: v.title, authors: v.authors || [], publisher: v.publisher || '', year: (v.publishedDate || '').slice(0, 4), published: fullDate(v.publishedDate), pages: v.pageCount || '', isbn: (ids.find(i => i.type === 'ISBN_13') || ids.find(i => i.type === 'ISBN_10') || {}).identifier || '', language: lang(v.language), synopsis: v.description || '', cover: (v.imageLinks?.thumbnail || '').replace('http:', 'https:') };
   });
 }
 async function olSearch(q) {
@@ -27,20 +27,38 @@ async function olSearch(q) {
   const j = await getJSON(`https://openlibrary.org/search.json?${isbn ? 'isbn=' + isbn : 'q=' + encodeURIComponent(q)}&lang=es&limit=15&fields=${fields}`);
   return (j.docs || []).map(d => {
     const e = d.editions?.docs?.[0] || {};
-    return { title: e.title || d.title, authors: d.author_name || [], publisher: e.publisher?.[0] || '', year: String(e.publish_date?.[0] || d.first_publish_year || '').match(/\d{4}/)?.[0] || '', pages: e.number_of_pages || '', isbn: isbn || e.isbn?.find(i => i.length === 13) || e.isbn?.[0] || '', language: lang(e.language?.[0]), cover: olCover(e.cover_i || d.cover_i), olKey: d.key };
+    return { title: e.title || d.title, authors: d.author_name || [], publisher: e.publisher?.[0] || '', year: String(e.publish_date?.[0] || d.first_publish_year || '').match(/\d{4}/)?.[0] || '', published: fullDate(e.publish_date?.[0]), pages: e.number_of_pages || '', isbn: isbn || e.isbn?.find(i => i.length === 13) || e.isbn?.[0] || '', language: lang(e.language?.[0]), cover: olCover(e.cover_i || d.cover_i), olKey: d.key };
   });
 }
-/* Consulta las dos fuentes; si una falla (p. ej. Google sin cupo), sirve la otra. */
-async function searchCatalog(q) {
+/* Apple Books: gratis y sin clave. Admite JSONP, que funciona desde cualquier web. */
+function jsonp(url) {
+  return new Promise((ok, ko) => {
+    const name = 'mbcb' + Date.now() + Math.floor(Math.random() * 1e6), s = document.createElement('script');
+    const end = () => { clearTimeout(t); s.remove(); window[name] = () => {}; };
+    const t = setTimeout(() => { end(); ko(new Error('tiempo')); }, 12000);
+    window[name] = data => { end(); ok(data); };
+    s.onerror = () => { end(); ko(new Error('red')); };
+    s.src = url + '&callback=' + name; document.head.append(s);
+  });
+}
+async function appleSearch(q) {
   const isbn = isbnOf(q);
-  const res = await Promise.allSettled([olSearch(q), googleSearch(isbn ? 'isbn:' + isbn : q)]);
+  const j = await jsonp(isbn ? `https://itunes.apple.com/lookup?isbn=${isbn}&country=es` : `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&country=es&media=ebook&limit=20`);
+  return (j.results || []).map(x => ({ title: x.trackName, authors: list(String(x.artistName || '').replace(/ & /g, ', ')), publisher: '', year: String(x.releaseDate || '').slice(0, 4), published: fullDate(x.releaseDate), pages: '', isbn, language: '', synopsis: x.description || '', cover: (x.artworkUrl100 || '').replace(/\/\d+x\d+bb\./, '/600x900bb.'), source: 'Apple Books' }));
+}
+/* Consulta las tres fuentes; si una falla, sirven las otras. */
+async function searchCatalog(q) {
+  const isbn = isbnOf(q), names = ['Google Books', 'Open Library', 'Apple Books'];
+  const res = await Promise.allSettled([googleSearch(isbn ? 'isbn:' + isbn : q), olSearch(q), appleSearch(q)]);
   if (res.every(r => r.status === 'rejected')) throw new Error('sin conexión');
   const seen = new Set();
-  return res.flatMap(r => r.value || []).filter(x => {
+  const results = res.flatMap((r, i) => (r.value || []).map(x => ({ ...x, source: names[i] }))).filter(x => {
     if (!x.title) return false;
-    const k = x.isbn || norm(x.title + x.publisher + x.year);
+    const k = x.isbn && x.source !== 'Apple Books' ? x.isbn : norm(x.title + x.publisher + x.year + x.source);
     return !seen.has(k) && seen.add(k);
   });
+  const report = res.map((r, i) => `${names[i]}: ${r.status === 'fulfilled' ? r.value.length : /429|403/.test(r.reason?.message) ? (i ? 'no disponible' : store.get('googleKey', '') ? 'clave rechazada o sin cupo' : 'necesita tu clave gratuita (Perfil)') : 'sin respuesta'}`).join(' · ');
+  return { results, report };
 }
 async function searchEditions(work) {
   let key = work.olKey;
@@ -53,7 +71,7 @@ async function searchEditions(work) {
     googleSearch(`intitle:"${work.title}"` + (work.authors?.[0] ? ` inauthor:"${work.authors[0]}"` : ''))
   ]);
   if (ol.status === 'rejected' && gb.status === 'rejected') throw new Error('sin conexión');
-  const fromOL = (ol.value?.entries || []).map(e => ({ title: e.title, publisher: e.publishers?.[0] || '', year: String(e.publish_date || '').match(/\d{4}/)?.[0] || '', pages: e.number_of_pages || '', isbn: e.isbn_13?.[0] || e.isbn_10?.[0] || '', language: lang(e.languages?.[0]?.key?.split('/').pop()), cover: olCover(e.covers?.[0]) }));
+  const fromOL = (ol.value?.entries || []).map(e => ({ title: e.title, publisher: e.publishers?.[0] || '', year: String(e.publish_date || '').match(/\d{4}/)?.[0] || '', published: fullDate(e.publish_date), pages: e.number_of_pages || '', isbn: e.isbn_13?.[0] || e.isbn_10?.[0] || '', language: lang(e.languages?.[0]?.key?.split('/').pop()), cover: olCover(e.covers?.[0]) }));
   const rank = e => (e.language === 'Español' ? 4 : 0) + (e.cover ? 2 : 0) + (e.isbn ? 1 : 0);
   return { olKey: key, editions: [...(gb.value || []), ...fromOL].sort((a, b) => rank(b) - rank(a)) };
 }

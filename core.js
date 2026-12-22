@@ -2,7 +2,7 @@
    Se guardan en IndexedDB y, si se activa, se sincronizan registro a registro. */
 'use strict';
 const DB = {
-  map: new Map(), idb: null, onChange: () => {},
+  map: new Map(), cache: new Map(), idb: null, onChange: () => {},
   async open() {
     this.idb = await new Promise((ok, ko) => {
       const r = indexedDB.open('mi-biblioteca', 1);
@@ -18,6 +18,7 @@ const DB = {
   write(records) {
     if (!records.length) return Promise.resolve();
     records.forEach(r => this.map.set(r.id, r));
+    this.cache.clear();
     return new Promise((ok, ko) => {
       const t = this.idb.transaction('records', 'readwrite');
       records.forEach(r => t.objectStore('records').put(r));
@@ -26,8 +27,17 @@ const DB = {
     });
   },
   get(id) { const r = this.map.get(id); return r && !r.deleted ? r : null; },
-  all(type) { const out = []; for (const r of this.map.values()) if (r.type === type && !r.deleted) out.push(r); return out.sort((a, b) => a.created - b.created); },
-  where(type, key, val) { return this.all(type).filter(r => r[key] === val); },
+  all(type) {
+    let l = this.cache.get(type);
+    if (!l) { l = []; for (const r of this.map.values()) if (r.type === type && !r.deleted) l.push(r); l.sort((a, b) => a.created - b.created); this.cache.set(type, l); }
+    return l.slice();
+  },
+  where(type, key, val) {
+    const k = type + '|' + key;
+    let idx = this.cache.get(k);
+    if (!idx) { idx = new Map(); for (const r of this.all(type)) { if (!idx.has(r[key])) idx.set(r[key], []); idx.get(r[key]).push(r); } this.cache.set(k, idx); }
+    return (idx.get(val) || []).slice();
+  },
   stamp(obj) {
     const now = Date.now(), old = obj.id && this.map.get(obj.id);
     return { ...old, ...obj, id: obj.id || uid(), created: obj.created || old?.created || now, updatedAt: Math.max(now, (old?.updatedAt || 0) + 1), deleted: false, dirty: 1 };
@@ -55,6 +65,15 @@ const clock = secs => [secs / 3600, secs / 60 % 60, secs % 60].map(n => String(M
 const hm = min => min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.round(min)} min`;
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('mb.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('mb.' + k, JSON.stringify(v)); } catch { } } };
 const safeSrc = u => /^(https?:\/\/|data:image\/)/i.test(u || '') ? u : '';
+
+/* Fecha completa (AAAA-MM-DD) a partir de lo que den los catálogos; '' si no llega al día. */
+function fullDate(s) {
+  s = String(s || '');
+  const iso = s.match(/^\d{4}-\d{2}-\d{2}/); if (iso) return iso[0];
+  if (!/[a-z]{3,}\.? \d{1,2},? \d{4}|\d{1,2} [a-z]{3,}\.? \d{4}/i.test(s)) return '';
+  const d = new Date(s); return isNaN(d) ? '' : today(d);
+}
+const published = e => e.published ? fdate(e.published) : e.year;
 
 /* ---------- catálogo ---------- */
 const STATUS = ['Pendiente', 'Leyendo', 'Leído', 'En pausa', 'Abandonado'];
@@ -90,6 +109,12 @@ function progressText(r) {
   if (r.unit === 'minutes') return `${hm(num(r.current))}${num(e.minutes) ? ` de ${hm(num(e.minutes))} · ${p} %` : ''}`;
   return `${p} %`;
 }
+/* Total de la edición en la unidad de la lectura (0 si no se conoce). */
+function totalOf(r) {
+  const e = DB.get(r.editionId) || r.snapshot || {};
+  return r.unit === 'pages' ? num(e.pages) : r.unit === 'minutes' ? num(e.minutes) : 100;
+}
+const reachedEnd = (r, value) => totalOf(r) > 0 && num(value) >= totalOf(r);
 const unitFor = e => e?.format === 'Audiolibro' ? 'minutes' : e?.format === FORMATS[1] && !num(e.pages) ? 'percent' : num(e?.pages) ? 'pages' : 'percent';
 const snapshot = e => e ? { language: e.language, publisher: e.publisher, format: e.format, pages: e.pages, minutes: e.minutes, cover: e.cover, year: e.year } : null;
 const editionLabel = e => e ? [e.language || 'Idioma sin indicar', e.publisher, e.year, e.format].filter(Boolean).join(' · ') : 'Edición sin indicar';
@@ -100,7 +125,7 @@ const ubicaciones = () => DB.all('location').sort((a, b) => a.path.localeCompare
 function createBook(d) {
   let w = d.workId && DB.get(d.workId);
   if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], saga: d.saga || '', sagaNumber: d.sagaNumber || '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
-  const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: d.year || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], cover: d.cover || '' });
+  const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: (d.published || '').slice(0, 4) || d.year || '', published: d.published || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], cover: d.cover || '' });
   if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [] });
   return { work: w, edition: e };
 }

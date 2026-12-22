@@ -1,4 +1,4 @@
-# Mi biblioteca · versión 1.0
+# Mi biblioteca · versión 2.0
 
 Tu biblioteca personal: obras, ediciones, ejemplares, lecturas, diario, estadísticas y colecciones.
 Gratis, sin anuncios y sin cuentas obligatorias.
@@ -38,6 +38,11 @@ mientras tanto la app sigue funcionando con los datos del dispositivo.
 Mejora la búsqueda, sobre todo de ediciones en español.
 En https://console.cloud.google.com crea un proyecto, activa **Books API**, crea una **clave de API**
 y pégala en Perfil. No actives la facturación.
+
+## Si el buscador no encuentra un libro
+Consulta Google Books, Open Library y Apple Books, y debajo del botón indica cuántos resultados dio cada uno.
+Google Books necesita tu clave gratuita (apartado 5). Las novedades muy recientes y algunas autoediciones pueden no estar:
+rellena título y autor y pega o sube la portada.
 
 ## Actualizar la app
 Sube los archivos nuevos al mismo repositorio (*Add file → Upload files*). Tus datos no se tocan.

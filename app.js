@@ -14,6 +14,11 @@ const App = {
 
 const ACTIONS = {
   add: () => addBook(),
+  'pick-next': () => pickNext(),
+  'go-lib': status => { Object.assign(lib, { q: '', status, format: '', language: '', genre: '', location: '' }); location.hash = '#/biblioteca'; },
+  'months-toggle': () => { store.set('monthsOpen', !store.get('monthsOpen', true)); App.refresh(); },
+  'home-year': step => { home.year = String(+home.year + +step); App.refresh(); },
+  'reading-session': id => { const r = DB.get(id); addSession(DB.get(r.workId), { readingId: id }); },
   'lib-status': id => { lib.status = id; App.refresh(); },
   view: id => { store.set('view', id); App.refresh(); },
   'edit-work': id => editWork(DB.get(id)),
@@ -86,7 +91,7 @@ function bind() {
     if (d.text) DB.put({ ...DB.get(d.id), [d.text]: t.value });
     if (d.check) DB.put({ ...DB.get(d.id), [d.check]: t.checked });
     if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
-    if (d.home) { store.set('home', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
+    if (d.home) { store.set('home2', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
     if ('import' in d && t.files[0]) {
       try { toast(await importData(JSON.parse(await t.files[0].text()))); App.refresh(); }
