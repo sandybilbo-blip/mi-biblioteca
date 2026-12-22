@@ -49,7 +49,7 @@ function fieldHTML([key, label, type = 'text', opts = {}], v) {
   if (type === 'checkbox') return `<label class="check full"><input type="checkbox" name="${key}"${v ? ' checked' : ''}> ${label}</label>`;
   if (type === 'rate') return `<div class="full"><div class="tiny muted">${label}</div>${rateHTML(key, v)}</div>`;
   if (type === 'multi') return `<div class="full"><div class="tiny muted">${label}</div><div class="chips" data-multi="${key}">${opts.options.map(o => `<button type="button" class="chip${(v || []).includes(o) ? ' on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
-  if (type === 'picker') return `<div class="field full" data-picker="${key}"${opts.single ? ' data-single' : ''}><div class="tiny muted">${label}</div><input type="hidden" name="${key}" value="${esc(v)}"><div class="chips picked"></div><div class="row addrow"><input type="text" class="pick-q" placeholder="${esc(opts.placeholder || 'Buscar o crear…')}" aria-label="${esc(label)}" autocomplete="off"><button type="button" class="btn small pick-new" hidden></button></div><div class="chips options"></div><div class="tiny muted more"></div></div>`;
+  if (type === 'picker') return `<div class="field full" data-picker="${key}"${opts.single ? ' data-single' : ''}><div class="flabel">${label}</div><input type="hidden" name="${key}" value="${esc(v)}"><div class="pickbox"><span class="picked"></span><input type="text" class="pick-q" placeholder="${esc(opts.placeholder || 'Añadir…')}" aria-label="${esc(label)}" autocomplete="off"><span class="caret" aria-hidden="true">▾</span></div><div class="droplist" hidden><div class="options"></div><button type="button" class="pick-new" hidden></button></div></div>`;
   const dl = opts.suggest ? `<datalist id="dl-${key}">${uniq(opts.suggest).map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : '';
   return `<label${full}>${label}<input name="${key}" type="${type}" value="${esc(v)}"${dl ? ` list="dl-${key}"` : ''}${opts.required ? ' required' : ''}${type === 'number' ? ' min="0" step="any"' : ''} placeholder="${esc(opts.placeholder || '')}">${dl}</label>`;
 }
@@ -64,24 +64,38 @@ function initPicker(box, suggestions) {
     const parts = (single ? [text] : list(text)).map(canon).filter(Boolean); if (!parts.length) return;
     q.value = ''; write(single ? [parts[0]] : [...values(), ...parts]);
   };
+  const drop = $('.droplist', box);
+  const open = show => { drop.hidden = !show; box.classList.toggle('open', show); };
   const draw = () => {
     const chosen = values(), has = new Set(chosen.map(norm)), text = q.value.trim();
     const matches = all().filter(o => !has.has(norm(o)) && norm(o).includes(norm(text)));
-    $('.picked', box).innerHTML = chosen.map(o => `<button type="button" class="chip on" data-off="${esc(o)}" aria-label="Quitar ${esc(o)}">${esc(o)} ✕</button>`).join('');
-    $('.options', box).innerHTML = matches.slice(0, 24).map(o => `<button type="button" class="chip" data-on="${esc(o)}">${esc(o)}</button>`).join('');
-    $('.more', box).textContent = matches.length > 24 ? `Hay ${matches.length - 24} más: escribe para encontrarlos.` : '';
+    $('.picked', box).innerHTML = chosen.map(o => `<button type="button" class="tagx" data-off="${esc(o)}" aria-label="Quitar ${esc(o)}">${esc(o)} ×</button>`).join('');
+    q.placeholder = chosen.length && single ? '' : 'Añadir…';
+    $('.options', box).innerHTML = matches.map(o => `<button type="button" data-on="${esc(o)}">${esc(o)}</button>`).join('') || (text ? '' : '<div class="tiny muted none">Escribe para crear uno nuevo.</div>');
     const create = $('.pick-new', box);
     create.hidden = !text || all().some(o => norm(o) === norm(text)) || has.has(norm(text));
     create.textContent = `＋ Crear «${text}»`;
   };
+  box.addEventListener('pointerdown', e => { if (e.target !== q && !e.target.closest('.flabel')) e.preventDefault(); });
   box.addEventListener('click', e => {
     const on = e.target.closest('[data-on]'), off = e.target.closest('[data-off]');
+    if (off) return write(values().filter(o => o !== off.dataset.off));
     if (on) add(on.dataset.on);
-    else if (off) write(values().filter(o => o !== off.dataset.off));
     else if (e.target.closest('.pick-new')) add(q.value);
+    else if (e.target.closest('.pickbox')) { q.focus(); return open(true); }
+    else return;
+    if (single) open(false);
   });
-  q.addEventListener('input', draw);
-  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(q.value); } });
+  q.addEventListener('focus', () => { draw(); open(true); });
+  q.addEventListener('input', () => { draw(); open(true); });
+  q.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); add(q.value); if (single) open(false); }
+    if (e.key === 'Escape') open(false);
+  });
+  // Se cierra al pulsar fuera (después del clic, para que la pantalla no se mueva a mitad).
+  const outside = e => { if (!box.isConnected) document.removeEventListener('click', outside, true); else if (!box.contains(e.target)) open(false); };
+  document.addEventListener('click', outside, true);
+  q.addEventListener('keydown', e => { if (e.key === 'Tab') open(false); });
   box.commit = () => add(q.value);
   box.set = text => write(single ? [canon(text)] : list(text).map(canon));
   draw();

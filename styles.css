@@ -200,11 +200,20 @@ video{width:100%;border-radius:14px;background:#000;max-height:55vh}
 .state i{font-style:normal;width:21px;height:21px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:12px}
 .state.done i{background:#2f9e76}.state.uptodate i{background:var(--purple)}.state.pending i{background:#4f8df7;font-size:9px}
 .sname{font:600 14px var(--serif);max-width:100%;overflow-wrap:anywhere}
-.recent .grid{grid-template-columns:repeat(auto-fill,minmax(105px,120px))}
+.recent .grid{grid-template-columns:repeat(auto-fill,minmax(105px,1fr))}.recent .grid>[hidden]{display:none!important}
 .recent .cover{font-size:12px;padding:7px}.recent .book h4{font-size:12px}.recent .book .sub{font-size:11px}
-@media(max-width:600px){.track a{width:105px}.recent .grid{grid-template-columns:repeat(3,minmax(0,92px));justify-content:center}}
+@media(max-width:600px){.track a{width:105px}.recent .grid{grid-template-columns:repeat(auto-fill,minmax(90px,1fr))}}
 
-.field .picked:not(:empty){margin:6px 0}.field .addrow{flex-wrap:nowrap;margin-top:4px}.field .pick-q{flex:1;min-width:0}
-.field .pick-new{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.field .options{margin-top:8px;max-height:104px;overflow:auto}
+.field{display:block;position:relative;min-width:0}.flabel{font-weight:600;font-size:13px;margin:8px 0 5px}
+.pickbox{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#fff;border:1px solid #bfb0cf;border-radius:12px;padding:7px 30px 7px 9px;position:relative;cursor:text}
+.field.open .pickbox{border-color:var(--purple);box-shadow:0 0 0 2px #8a67ad33}
+.picked{display:contents}.tagx{border:0;border-radius:8px;background:#ece3f5;color:#4b2f6b;padding:3px 9px;font-size:13px}
+.pickbox .pick-q{flex:1;min-width:90px;width:auto;border:0;padding:3px;outline:0;box-shadow:none;background:transparent}
+.caret{position:absolute;right:11px;top:50%;transform:translateY(-50%);color:var(--purple);pointer-events:none}
+.droplist{border:1px solid #bfb0cf;border-radius:12px;background:#fff;margin-top:4px;overflow:hidden;box-shadow:0 8px 20px #0000001a}
+.droplist .options{max-height:220px;overflow:auto}
+.droplist button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:9px 12px;border-radius:0;font-size:14px}
+.droplist .options button+button,.droplist .pick-new{border-top:1px solid #eee6f3}.droplist button:hover{background:#f4eefa}
+.droplist .pick-new{color:var(--purple);font-weight:600}.droplist .pick-new[hidden]{display:none}.none{padding:9px 12px}
+.taxo{max-height:55vh;overflow:auto;margin-top:10px}.taxo>div{padding:7px 2px;border-bottom:1px solid #eee6f3}
 .colcovers{display:flex;gap:8px;margin-top:12px}.colcovers>div{flex:0 1 68px;min-width:0}.colcovers .cover{width:100%;font-size:9px;padding:4px}

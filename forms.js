@@ -49,6 +49,7 @@ function addBook(preset = {}) {
     ...workFields().slice(0, 2),
     ['format', 'Formato', 'select', { options: FORMATS }],
     ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Lista de deseos', 'Prestado', ['', 'No registrar ejemplar']] }],
+    ['bought', 'Fecha de adquisición', 'date'], editionFields().find(f => f[0] === 'binding'),
     ['status', 'Lectura', 'select', { options: STATUS }],
     ['start', 'Empecé a leerlo (si lo sabes)', 'date'], ['finish', 'Lo terminé (si lo sabes)', 'date'],
     ['rating', 'Mi valoración', 'rate'],
@@ -56,7 +57,7 @@ function addBook(preset = {}) {
     workFields().find(f => f[0] === 'tags'),
     ['isSaga', '¿Es parte de una saga?', 'checkbox'],
     ['saga', 'Nombre de la saga', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Número en la saga', 'number'],
-    ['bought', 'Fecha de adquisición', 'date'], ['sagaTotal', 'Libros en la saga (opcional)', 'number'],
+    ['sagaTotal', 'Libros en la saga (opcional)', 'number'],
     ['copyTags', 'Etiquetas de tu ejemplar (para colecciones, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }]
   ];
   const extra = editionFields().filter(f => !['title', 'format', 'translator', 'illustrator', 'narrator', 'binding'].includes(f[0]));
@@ -70,7 +71,7 @@ function addBook(preset = {}) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
       if (same && confirm(`Ya tienes «${same.title}». ¿Añadirlo como otra edición del mismo libro?\n\nAceptar: otra edición. Cancelar: libro aparte.`)) v.existing = same.id;
     }
-    const { work, edition } = createBook({ ...v, bought: v.own === 'En propiedad' ? v.bought : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
+    const { work, edition } = createBook({ ...v, bought: v.own === 'En propiedad' ? v.bought : '', binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
     let reading; if (v.status !== 'Pendiente') reading = DB.put({ type: 'reading', workId: work.id, editionId: edition.id, snapshot: snapshot(edition), status: v.status, start: v.start || (v.status === 'Leyendo' ? today() : ''), finish: v.status === 'Leído' ? v.finish : '', unit: unitFor(edition), current: 0, rating: v.status === 'Leído' ? v.rating : 0, review: '' });
     if (v.isSaga && v.sagaTotal) setSagaTotal(work.saga || v.saga, v.sagaTotal);
     stop?.(); toast('Libro guardado');
@@ -88,7 +89,7 @@ function addBook(preset = {}) {
     const st = el('status').value;
     wrap('start').hidden = st === 'Pendiente'; wrap('finish').hidden = rateBox.hidden = st !== 'Leído';
     wrap('saga').hidden = wrap('sagaNumber').hidden = wrap('sagaTotal').hidden = !el('isSaga').checked;
-    wrap('bought').hidden = el('own').value !== 'En propiedad';
+    wrap('bought').hidden = wrap('binding').hidden = el('own').value !== 'En propiedad';
     wrap('copyTags').hidden = !el('own').value;
   };
   ['status', 'isSaga', 'own'].forEach(n => el(n).addEventListener('change', toggle)); toggle();
@@ -469,4 +470,44 @@ function editGoal(g) {
     if (!(v.period === 'year' ? /^\d{4}$/ : /^\d{4}-(0[1-9]|1[0-2])$/).test(v.date)) { toast(v.period === 'year' ? 'Escribe el año, por ejemplo 2027.' : 'Escribe el mes así: 2027-01.'); return false; }
     DB.put({ ...g, ...v, type: 'goal' });
   });
+}
+
+/* ---------- renombrar, unir y borrar géneros, tropes y autores ---------- */
+const TAXO = { genres: ['Géneros', 'genre'], tags: ['Tropes', 'tag'], authors: ['Autores', 'author'] };
+const taxoValues = key => uniq(allOf('work', key)).sort((a, b) => a.localeCompare(b, 'es'));
+function manageList(key) {
+  const [title] = TAXO[key];
+  const m = modal(title, '<input type="text" class="filter" placeholder="Buscar…" aria-label="Buscar"><div class="taxo"></div>');
+  const draw = () => {
+    const q = norm($('.filter', m).value), works = DB.all('work');
+    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap"><button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">✎</button><button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">🗑</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
+  };
+  $('.filter', m).oninput = draw;
+  m.addEventListener('click', e => {
+    const ren = e.target.closest('[data-ren]'), rm = e.target.closest('[data-rm]');
+    if (ren) {
+      const old = ren.dataset.ren;
+      formModal(`Cambiar «${old}»`, [['to', 'Cambiar por (elige uno para unirlos, o escribe el nombre correcto)', 'picker', { single: true, suggest: taxoValues(key).filter(v => v !== old) }]], {}, v => {
+        if (!v.to) { toast('Elige o escribe el nuevo nombre.'); return false; }
+        replaceValue(key, old, v.to); toast('Cambiado en todos los libros'); draw();
+      });
+    }
+    if (rm && confirm(`¿Quitar «${rm.dataset.rm}» de todos los libros? Los libros no se borran.`)) { replaceValue(key, rm.dataset.rm, ''); draw(); App.refresh(); }
+  });
+  draw();
+}
+function replaceValue(key, old, next) {
+  for (const w of DB.all('work')) {
+    if ((w[key] || []).includes(old)) DB.put({ ...w, [key]: uniq(w[key].map(v => v === old ? next : v)) });
+  }
+  if (!next) return;
+  // Colecciones y objetivos que usaban el nombre antiguo.
+  for (const type of ['collection', 'goal']) for (const c of DB.all(type)) {
+    if (c.field === TAXO[key][1] && !(type === 'collection' && key === 'tags') && norm(c.value) === norm(old)) DB.put({ ...c, value: next });
+  }
+  if (key === 'authors') {
+    const from = DB.all('author').find(a => a.name === old), to = DB.all('author').find(a => a.name === next);
+    if (from?.bio) DB.put({ ...(to || { type: 'author', name: next }), bio: [to?.bio, from.bio].filter(Boolean).join('\n') });
+    if (from) DB.remove(from.id);
+  }
 }

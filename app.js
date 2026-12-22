@@ -8,9 +8,17 @@ const App = {
     $('#view').innerHTML = V[page](a, b);
     const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
-    scrollTo(0, y); Timer.draw();
+    fitRecent(); scrollTo(0, y); Timer.draw();
   }
 };
+
+/* «Añadidos recientemente»: una sola fila con los libros que quepan. */
+function fitRecent() {
+  const g = document.querySelector('.recent .grid'); if (!g) return;
+  const columns = getComputedStyle(g).gridTemplateColumns.split(' ').length;
+  [...g.children].forEach((c, i) => c.hidden = i >= columns);
+}
+addEventListener('resize', fitRecent);
 
 const ACTIONS = {
   add: () => addBook(),
@@ -49,6 +57,7 @@ const ACTIONS = {
   'edit-session': id => editSession(DB.get(id)),
   shelf: kind => showShelf(kind),
   saga: key => showSaga(key),
+  manage: key => manageList(key),
   'add-note': id => editNote(null, id && DB.get(id)),
   'edit-note': id => editNote(DB.get(id)),
   'del-note': id => confirmDo('¿Eliminar esta anotación?', () => DB.remove(id)),
