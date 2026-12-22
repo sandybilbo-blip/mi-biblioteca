@@ -49,10 +49,45 @@ function fieldHTML([key, label, type = 'text', opts = {}], v) {
   if (type === 'checkbox') return `<label class="check full"><input type="checkbox" name="${key}"${v ? ' checked' : ''}> ${label}</label>`;
   if (type === 'rate') return `<div class="full"><div class="tiny muted">${label}</div>${rateHTML(key, v)}</div>`;
   if (type === 'multi') return `<div class="full"><div class="tiny muted">${label}</div><div class="chips" data-multi="${key}">${opts.options.map(o => `<button type="button" class="chip${(v || []).includes(o) ? ' on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
+  if (type === 'picker') return `<div class="field full" data-picker="${key}"${opts.single ? ' data-single' : ''}><div class="tiny muted">${label}</div><input type="hidden" name="${key}" value="${esc(v)}"><div class="chips picked"></div><div class="row addrow"><input type="text" class="pick-q" placeholder="${esc(opts.placeholder || 'Buscar o crear…')}" aria-label="${esc(label)}" autocomplete="off"><button type="button" class="btn small pick-new" hidden></button></div><div class="chips options"></div><div class="tiny muted more"></div></div>`;
   const dl = opts.suggest ? `<datalist id="dl-${key}">${uniq(opts.suggest).map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : '';
   return `<label${full}>${label}<input name="${key}" type="${type}" value="${esc(v)}"${dl ? ` list="dl-${key}"` : ''}${opts.required ? ' required' : ''}${type === 'number' ? ' min="0" step="any"' : ''} placeholder="${esc(opts.placeholder || '')}">${dl}</label>`;
 }
+/* Elegir de lo que ya existe (uno o varios) o crear uno nuevo. Guarda texto separado por comas. */
+function initPicker(box, suggestions) {
+  const single = box.hasAttribute('data-single'), hidden = $('input[type=hidden]', box), q = $('.pick-q', box);
+  const all = () => [...new Map(suggestions.filter(Boolean).map(s => [norm(s), String(s).trim()])).values()].sort((a, b) => a.localeCompare(b, 'es'));
+  const values = () => single ? [hidden.value.trim()].filter(Boolean) : list(hidden.value);
+  const canon = s => all().find(o => norm(o) === norm(s)) || s.trim();
+  const write = next => { hidden.value = uniq(next).join(', '); draw(); hidden.dispatchEvent(new Event('change', { bubbles: true })); };
+  const add = text => {
+    const parts = (single ? [text] : list(text)).map(canon).filter(Boolean); if (!parts.length) return;
+    q.value = ''; write(single ? [parts[0]] : [...values(), ...parts]);
+  };
+  const draw = () => {
+    const chosen = values(), has = new Set(chosen.map(norm)), text = q.value.trim();
+    const matches = all().filter(o => !has.has(norm(o)) && norm(o).includes(norm(text)));
+    $('.picked', box).innerHTML = chosen.map(o => `<button type="button" class="chip on" data-off="${esc(o)}" aria-label="Quitar ${esc(o)}">${esc(o)} ✕</button>`).join('');
+    $('.options', box).innerHTML = matches.slice(0, 24).map(o => `<button type="button" class="chip" data-on="${esc(o)}">${esc(o)}</button>`).join('');
+    $('.more', box).textContent = matches.length > 24 ? `Hay ${matches.length - 24} más: escribe para encontrarlos.` : '';
+    const create = $('.pick-new', box);
+    create.hidden = !text || all().some(o => norm(o) === norm(text)) || has.has(norm(text));
+    create.textContent = `＋ Crear «${text}»`;
+  };
+  box.addEventListener('click', e => {
+    const on = e.target.closest('[data-on]'), off = e.target.closest('[data-off]');
+    if (on) add(on.dataset.on);
+    else if (off) write(values().filter(o => o !== off.dataset.off));
+    else if (e.target.closest('.pick-new')) add(q.value);
+  });
+  q.addEventListener('input', draw);
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(q.value); } });
+  box.commit = () => add(q.value);
+  box.set = text => write(single ? [canon(text)] : list(text).map(canon));
+  draw();
+}
 function readForm(form, fields) {
+  $$('[data-picker]', form).forEach(b => b.commit());
   const out = {};
   for (const [key, , type] of fields) {
     if (type === 'rate') out[key] = num($(`[data-rate="${key}"]`, form).dataset.value);
@@ -65,6 +100,7 @@ function readForm(form, fields) {
 function formModal(title, fields, values, onSave, { before = '', save = 'Guardar' } = {}) {
   const m = modal(title, `${before}<form><div class="form">${fields.map(f => fieldHTML(f, values?.[f[0]])).join('')}</div><div class="actions"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">${save}</button></div></form>`);
   const form = $('form', m);
+  fields.filter(f => f[2] === 'picker').forEach(f => initPicker($(`[data-picker="${f[0]}"]`, form), f[3].suggest));
   form.addEventListener('click', e => { const c = e.target.closest('[data-multi] .chip'); if (c) c.classList.toggle('on'); });
   form.addEventListener('submit', e => { e.preventDefault(); if (onSave(readForm(form, fields)) !== false) { m.close(); App.refresh(); } });
   return m;

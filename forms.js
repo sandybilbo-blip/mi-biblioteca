@@ -14,11 +14,11 @@ const editionFields = () => [
 ];
 const workFields = () => [
   ['title', 'Título', 'text', { required: true, full: true }],
-  ['authors', 'Autor/a (separa varios con comas)', 'text', { full: true, suggest: allOf('work', 'authors') }],
+  ['authors', 'Autor/a', 'picker', { full: true, suggest: allOf('work', 'authors') }],
   ['originalTitle', 'Título original'],
-  ['genres', 'Géneros y subgéneros (con comas)', 'text', { suggest: ['Fantasía', 'Fantasía romántica', 'Ciencia ficción', 'Romance', 'Misterio', 'Thriller', 'Terror', 'Histórica', 'Clásicos', 'Ensayo', 'Poesía', 'Juvenil', 'Cómic', ...allOf('work', 'genres')] }],
-  ['tags', 'Tropes (con comas)', 'text', { suggest: allOf('work', 'tags'), placeholder: 'Enemies to lovers, slow burn…' }],
-  ['saga', 'Saga o serie', 'text', { suggest: DB.all('work').map(w => w.saga) }], ['sagaNumber', 'Nº en la saga', 'number'],
+  ['genres', 'Géneros y subgéneros', 'picker', { suggest: allOf('work', 'genres') }],
+  ['tags', 'Tropes', 'picker', { suggest: allOf('work', 'tags') }],
+  ['saga', 'Saga o serie', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Nº en la saga', 'number'],
   ['characters', 'Personajes favoritos', 'textarea'], ['synopsis', 'Sinopsis', 'textarea']
 ];
 
@@ -52,10 +52,10 @@ function addBook(preset = {}) {
     ['status', 'Lectura', 'select', { options: STATUS }],
     ['start', 'Empecé a leerlo (si lo sabes)', 'date'], ['finish', 'Lo terminé (si lo sabes)', 'date'],
     ['rating', 'Mi valoración', 'rate'],
-    ['genres', 'Géneros (con comas)', 'text', { suggest: allOf('work', 'genres') }],
+    workFields().find(f => f[0] === 'genres'),
     workFields().find(f => f[0] === 'tags'),
     ['isSaga', '¿Es parte de una saga?', 'checkbox'],
-    ['saga', 'Nombre de la saga', 'text', { suggest: DB.all('work').map(w => w.saga) }], ['sagaNumber', 'Número en la saga', 'number'],
+    ['saga', 'Nombre de la saga', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Número en la saga', 'number'],
     ['bought', 'Fecha de adquisición', 'date'], ['sagaTotal', 'Libros en la saga (opcional)', 'number'],
     ['copyTags', 'Etiquetas de tu ejemplar (para colecciones, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }]
   ];
@@ -82,7 +82,7 @@ function addBook(preset = {}) {
   }, { before: search });
   coverUpload(m);
   // Cada campo aparece solo cuando tiene sentido.
-  const el = n => m.querySelector(`[name="${n}"]`), wrap = n => el(n).closest('label');
+  const el = n => m.querySelector(`[name="${n}"]`), wrap = n => el(n).closest('label, .field');
   const rateBox = m.querySelector('[data-rate=rating]').parentElement;
   const toggle = () => {
     const st = el('status').value;
@@ -94,7 +94,7 @@ function addBook(preset = {}) {
   ['status', 'isSaga', 'own'].forEach(n => el(n).addEventListener('change', toggle)); toggle();
   const closeOrig = m.close; m.close = () => { stop?.(); closeOrig(); };
   $$('[data-close]', m).forEach(b => b.addEventListener('click', () => stop?.()));
-  const set = (k, v) => { if (v) m.querySelector(`[name="${k}"]`).value = v; };
+  linkSagaTotal(m);
   const run = async () => {
     const q = $('#q', m).value.trim(); if (!q) return;
     $('#go', m).disabled = true; $('#results', m).innerHTML = ''; $('#status', m).textContent = 'Buscando…';
@@ -107,7 +107,7 @@ function addBook(preset = {}) {
         b.onclick = () => {
           found = d;
           for (const k of ['title', 'publisher', 'year', 'published', 'pages', 'isbn', 'language', 'cover']) m.querySelector(`[name="${k}"]`).value = d[k] || '';
-          set('authors', d.authors.join(', '));
+          if (d.authors.length) m.querySelector('[data-picker=authors]').set(d.authors.join(', '));
           $('#results', m).innerHTML = ''; $('#status', m).textContent = 'Datos añadidos abajo. Revisa que sean los de tu edición y guarda.';
         };
         $('#results', m).append(b);
@@ -131,12 +131,17 @@ function editWork(w) {
   const e = mainEdition(w), fields = workFields();
   fields.splice(fields.findIndex(x => x[0] === 'sagaNumber') + 1, 0, ['sagaTotal', 'Libros en la saga (opcional)', 'number']);
   if (e) fields.splice(3, 0, ['published', 'Fecha de publicación (edición de portada)', 'date']);
-  formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', ') }, v => {
+  const form = formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', ') }, v => {
     const { published: date, sagaTotal: total, ...rest } = v;
     setSagaTotal(v.saga, total);
     DB.put({ ...w, ...rest, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags) });
     if (e && date !== (e.published || '')) DB.put({ ...e, published: date, year: date ? date.slice(0, 4) : e.year });
   });
+  linkSagaTotal(form);
+}
+/* Al cambiar de saga, muestra el total de la saga elegida. */
+function linkSagaTotal(m) {
+  m.querySelector('[name=saga]').addEventListener('change', e => { m.querySelector('[name=sagaTotal]').value = sagaTotal(e.target.value) || ''; });
 }
 function deleteWork(w) {
   confirmDo(`¿Eliminar «${w.title}»?\n\nSe borrarán también sus ediciones, ejemplares, lecturas, sesiones y notas.`, () => {

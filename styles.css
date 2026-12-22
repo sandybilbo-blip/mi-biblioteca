@@ -203,3 +203,8 @@ video{width:100%;border-radius:14px;background:#000;max-height:55vh}
 .recent .grid{grid-template-columns:repeat(auto-fill,minmax(105px,120px))}
 .recent .cover{font-size:12px;padding:7px}.recent .book h4{font-size:12px}.recent .book .sub{font-size:11px}
 @media(max-width:600px){.track a{width:105px}.recent .grid{grid-template-columns:repeat(3,minmax(0,92px));justify-content:center}}
+
+.field .picked:not(:empty){margin:6px 0}.field .addrow{flex-wrap:nowrap;margin-top:4px}.field .pick-q{flex:1;min-width:0}
+.field .pick-new{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.field .options{margin-top:8px;max-height:104px;overflow:auto}
+.colcovers{display:flex;gap:8px;margin-top:12px}.colcovers>div{flex:0 1 68px;min-width:0}.colcovers .cover{width:100%;font-size:9px;padding:4px}

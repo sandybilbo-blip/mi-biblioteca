@@ -6,7 +6,7 @@ const App = {
     let [page, a, b] = this.route(); if (!V[page]) page = 'inicio';
     const y = scrollY;
     $('#view').innerHTML = V[page](a, b);
-    const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca' }[page] || page;
+    const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
     scrollTo(0, y); Timer.draw();
   }
