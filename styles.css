@@ -181,3 +181,25 @@ video{width:100%;border-radius:14px;background:#000;max-height:55vh}
 .pickrow{display:flex;gap:10px;align-items:center;padding:6px}
 .pickrow .cover{width:34px;flex:none;font-size:6px;padding:2px;border-radius:4px;box-shadow:none}
 .pickrow span{min-width:0}.pickrow small{display:block;color:var(--muted)}
+
+.modal.fit{width:fit-content;min-width:min(250px,100%);max-width:min(680px,100%)}
+.modal.fit .between{gap:24px}.shelf-count{text-align:center}
+.carousel{display:flex;align-items:center;gap:6px;margin-top:10px}
+.track{overflow-x:auto;min-width:0;flex:1;scroll-snap-type:x proximity;padding-bottom:8px;scrollbar-width:thin;scrollbar-color:#c9b6dc transparent}
+.track>div{display:flex;gap:12px;width:max-content;margin:0 auto}
+.track a{width:130px;text-decoration:none;color:inherit;scroll-snap-align:start;text-align:center}
+.track small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+.arrow{font-size:26px;color:var(--purple);padding:4px 6px;flex:none}
+.sagatotal{display:block;max-width:220px;margin:14px auto 0;text-align:center}
+.rrate{margin-top:4px}.rrate .rate{font-size:24px}
+.sagas{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:20px 14px}
+.saga{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0;min-width:0}
+.saga .stackc{width:118px;padding-right:18px;position:relative}
+.saga .cover{font-size:12px;padding:6px}
+.stackc>.state{position:absolute;z-index:4;transform:none;opacity:1;align-self:end;justify-self:start;left:6px;bottom:7px;background:#fffffff0;border-radius:99px;padding:3px 10px 3px 3px;font-weight:700;font-size:13px;display:flex;gap:6px;align-items:center;box-shadow:0 2px 8px #0003;white-space:nowrap}
+.state i{font-style:normal;width:21px;height:21px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:12px}
+.state.done i{background:#2f9e76}.state.uptodate i{background:var(--purple)}.state.pending i{background:#4f8df7;font-size:9px}
+.sname{font:600 14px var(--serif);max-width:100%;overflow-wrap:anywhere}
+.recent .grid{grid-template-columns:repeat(auto-fill,minmax(105px,120px))}
+.recent .cover{font-size:12px;padding:7px}.recent .book h4{font-size:12px}.recent .book .sub{font-size:11px}
+@media(max-width:600px){.track a{width:105px}.recent .grid{grid-template-columns:repeat(3,minmax(0,92px));justify-content:center}}

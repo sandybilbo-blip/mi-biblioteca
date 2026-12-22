@@ -48,6 +48,7 @@ const ACTIONS = {
   'del-session': id => deleteSession(id),
   'edit-session': id => editSession(DB.get(id)),
   shelf: kind => showShelf(kind),
+  saga: key => showSaga(key),
   'add-note': id => editNote(null, id && DB.get(id)),
   'edit-note': id => editNote(DB.get(id)),
   'del-note': id => confirmDo('¿Eliminar esta anotación?', () => DB.remove(id)),
@@ -96,7 +97,7 @@ function bind() {
     if (d.home) { store.set('home2', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
     if ('import' in d && t.files[0]) {
-      try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); App.refresh(); }
+      try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); App.refresh(); }
       catch (err) { alert('No se ha podido importar: ' + err.message); }
     }
   });
@@ -108,6 +109,12 @@ function bind() {
     catch (err) { button.disabled = false; alert(err.message); }
   });
   view.addEventListener('rated', e => {
+    const reading = e.target.closest('[data-reading]');
+    if (reading) {
+      const r = DB.get(reading.dataset.reading), previous = num(r.rating);
+      DB.put({ ...r, rating: e.detail.value });
+      rateReading(r.id, previous); App.refresh(); return;
+    }
     const box = e.target.closest('[data-work]');
     if (box && e.detail.name === 'work') { DB.put({ ...DB.get(box.dataset.work), rating: e.detail.value, ratingCleared: !e.detail.value }); App.refresh(); }
   });
@@ -121,7 +128,7 @@ function bind() {
   catch { $('#view').innerHTML = '<div class="empty"><b>No se puede abrir el almacenamiento</b>Comprueba que no estés en una ventana privada.</div>'; return; }
   DB.onChange = () => Sync.schedule();
   document.documentElement.style.setProperty('--cover', store.get('size', 150) + 'px');
-  fillRatings(); bind(); App.refresh(); Sync.run();
+  fillRatings(); fillDates(); bind(); App.refresh(); Sync.run();
   setInterval(() => Timer.draw(), 1000);
   setInterval(() => { if (!document.hidden) Sync.run(); }, 60000);
   navigator.storage?.persist?.();

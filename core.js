@@ -123,6 +123,12 @@ function fillRatings() {
     if (r) DB.put({ ...w, rating: num(r.rating) });
   }
 }
+/* Completa fechas de lecturas ya leídas cuyas sesiones llegan al final. */
+function fillDates() {
+  for (const r of DB.all('reading')) {
+    if (r.status === 'Leído' && (!r.finish || !r.start) && DB.where('session', 'readingId', r.id).length) recalcReading(r.id, num(r.current));
+  }
+}
 /* Recalcula el avance de una lectura y el tramo de cada sesión a partir de las sesiones. */
 function recalcReading(id, fallback = 0) {
   const r = DB.get(id); if (!r) return null;
@@ -141,10 +147,12 @@ function recalcReading(id, fallback = 0) {
     if (!end && reachedEnd(r, pos)) end = s;
   }
   const next = { ...r, current: pos };
-  if (sessions.length && (!next.start || sessions[0].date < next.start)) next.start = sessions[0].date;
+  if (sessions.length && (!next.start || next.startAuto)) Object.assign(next, { start: sessions[0].date, startAuto: true });
   let finishedNow = false;
-  if (end && r.status !== 'Leído') { Object.assign(next, { status: 'Leído', finish: end.date, finishedBy: end.id }); finishedNow = true; }
+  if (end && r.status !== 'Leído') { Object.assign(next, { status: 'Leído', finish: end.date, finishedBy: end.id, finishAuto: true }); finishedNow = true; }
   else if (!end && r.status === 'Leído' && r.finishedBy) Object.assign(next, { status: 'Leyendo', finish: '', finishedBy: '' });
+  else if (end && (!next.finish || next.finishAuto)) Object.assign(next, { finish: end.date, finishAuto: true });
+  else if (!end && next.finishAuto) Object.assign(next, { finish: '', finishAuto: false });
   DB.put(next);
   return { finishedNow };
 }
@@ -153,6 +161,13 @@ const unitFor = e => e?.format === 'Audiolibro' ? 'minutes' : e?.format === FORM
 const snapshot = e => e ? { language: e.language, publisher: e.publisher, format: e.format, pages: e.pages, minutes: e.minutes, cover: e.cover, year: e.year } : null;
 const editionLabel = e => e ? [e.language || 'Idioma sin indicar', e.publisher, e.year, e.format].filter(Boolean).join(' · ') : 'Edición sin indicar';
 
+/* Total de libros de cada saga (opcional), aparte de los registrados. */
+const sagaId = name => 'saga-' + norm(name);
+const sagaTotal = name => num(DB.get(sagaId(name))?.total);
+function setSagaTotal(name, total) {
+  if (!name || (!num(total) && !DB.get(sagaId(name)))) return;
+  DB.put({ id: sagaId(name), type: 'saga', name, total: num(total) });
+}
 const ubicaciones = () => DB.all('location').sort((a, b) => a.path.localeCompare(b.path));
 
 /* Crea obra + edición + (ejemplar) + (lectura) a partir de un registro plano */
@@ -160,7 +175,7 @@ function createBook(d) {
   let w = d.workId && DB.get(d.workId);
   if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], saga: d.saga || '', sagaNumber: d.sagaNumber || '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
   const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: (d.published || '').slice(0, 4) || d.year || '', published: d.published || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], cover: d.cover || '' });
-  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [] });
+  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '' });
   return { work: w, edition: e };
 }
 
