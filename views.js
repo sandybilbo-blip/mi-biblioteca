@@ -138,7 +138,7 @@ function feed(entries, headings = true) {
 const tabs = {
   info: w => {
     const bought = editionsOf(w).flatMap(e => copiesOf(e).filter(c => c.bought).map(c => ({ e, date: c.bought })));
-    return `<div class="facts">${fact('Autor/a', authorsText(w))}<div class="fact"><small>Valoración general</small><strong>${stars(w.rating) || 'Sin valorar'}</strong></div>${fact('Veces leído', String(readingsOf(w).filter(r => r.status === 'Leído').length))}${fact('Estado de lectura', statusOf(w))}<div class="fact"><small>Tropes</small><strong>${esc((w.tags || []).join(', ') || '—')}</strong></div>${fact('Géneros', (w.genres || []).join(', '))}${fact('Título original', w.originalTitle)}${fact('Fecha de publicación', published(mainEdition(w) || {}))}${fact('Saga', w.saga && w.saga + (w.sagaNumber ? ' · n.º ' + w.sagaNumber : ''))}${bought.map(b => fact('Fecha de adquisición' + (bought.length > 1 ? ' · ' + esc([b.e.language, b.e.publisher || b.e.format].filter(Boolean).join(' ')) : ''), fdate(b.date))).join('')}</div>
+    return `<div class="facts">${fact('Autor/a', authorsText(w))}<div class="fact"><small>Valoración general</small><strong>${stars(w.rating) || 'Sin valorar'}</strong></div>${fact('Veces leído', String(readingsOf(w).filter(r => r.status === 'Leído').length))}${fact('Estado de lectura', statusOf(w))}<div class="fact"><small>Tropes</small><strong>${esc((w.tags || []).join(', ') || '—')}</strong></div>${fact('Géneros', (w.genres || []).join(', '))}${fact('Título original', w.originalTitle)}${fact('Fecha de publicación', published(mainEdition(w) || {}))}${fact('Saga', w.saga && w.saga + (w.sagaNumber ? ' #' + w.sagaNumber : ''))}${bought.map(b => fact('Fecha de adquisición' + (bought.length > 1 ? ' · ' + esc([b.e.language, b.e.publisher || b.e.format].filter(Boolean).join(' ')) : ''), fdate(b.date))).join('')}</div>
     ${w.synopsis ? `<div class="section"><h4>Sinopsis</h4></div><div class="pre">${esc(w.synopsis.replace(/<[^>]+>/g, ''))}</div>` : ''}${w.characters ? `<div class="section"><h4>Personajes favoritos</h4></div><div class="pre">${esc(w.characters)}</div>` : ''}
     <div class="section"><h4>Mis colecciones</h4></div><div class="chips">${DB.all('collection').filter(c => collectionItems(c).some(x => x.w.id === w.id)).map(c => `<a class="chip" href="#/colecciones/${c.id}">${esc(c.name)}</a>`).join('') || '<span class="muted small">Todavía en ninguna.</span>'}</div>
     <div class="between section">${btn('del-work', 'Eliminar obra', w.id, 'danger')}${btn('edit-work', 'Editar ficha', w.id, 'primary')}</div>`;
@@ -175,7 +175,7 @@ V.libro = (id, tab = 'info') => {
   const w = DB.get(id);
   if (!w) return empty('Este libro ya no está', '', '<a class="btn" href="#/biblioteca">Volver a la biblioteca</a>');
   if (!tabs[tab]) tab = 'info';
-  return `<a class="small" href="#/biblioteca">← Biblioteca</a><div class="head section">${workCover(w)}<div style="min-width:0"><div class="eyebrow">Ficha del libro</div><h2>${esc(w.title)}</h2><div>${(w.authors || []).map(a => `<a href="#/autores/${encodeURIComponent(a)}">${esc(a)}</a>`).join(', ') || 'Autor desconocido'}</div><div>${stars(w.rating)}</div><div class="chips"><span class="chip on">${statusOf(w)}</span>${isWish(w) ? '<span class="chip">En lista de deseos</span>' : ''}</div></div></div>
+  return `<a class="small" href="#/biblioteca">← Biblioteca</a><div class="head section">${workCover(w)}<div style="min-width:0"><div class="eyebrow">Ficha del libro</div><h2>${esc(w.title)}</h2><div>${(w.authors || []).map(a => `<a href="#/autores/${encodeURIComponent(a)}">${esc(a)}</a>`).join(', ') || 'Autor desconocido'}</div>${w.saga ? `<button type="button" class="sagalink" data-act="saga" data-id="${esc(norm(w.saga))}">${esc(w.saga)}${w.sagaNumber ? ' #' + esc(w.sagaNumber) : ''}</button>` : ''}<div>${stars(w.rating)}</div><div class="chips"><span class="chip on">${statusOf(w)}</span>${isWish(w) ? '<span class="chip">En lista de deseos</span>' : ''}</div></div></div>
   <div class="tabs">${TABS.map(([k, t]) => `<a class="${k === tab ? 'on' : ''}" href="#/libro/${w.id}/${k}" data-replace>${t}</a>`).join('')}</div>${tabs[tab](w)}`;
 };
 
@@ -193,8 +193,9 @@ V.colecciones = id => {
 function sagaCard(key) {
   const books = sagaBooks(key), name = books[0].saga, read = books.filter(w => readingsOf(w).some(r => r.status === 'Leído')).length;
   const total = Math.max(sagaTotal(name), books.length);
-  const [cls, icon, label] = read < books.length ? ['pending', '•••', 'Con libros pendientes'] : read < total ? ['uptodate', '✓', 'Al día'] : ['done', '✓', 'Terminada'];
-  const front = books.find(w => !readingsOf(w).some(r => r.status === 'Leído')) || books[0];
+  const isRead = w => readingsOf(w).some(r => r.status === 'Leído');
+  const [cls, icon, label] = books.some(w => isOut(w) && !isRead(w)) ? ['pending', '•••', 'Con libros pendientes'] : read < total ? ['uptodate', '✓', 'Al día'] : ['done', '✓', 'Terminada'];
+  const front = books.find(w => isOut(w) && !isRead(w)) || books[0];
   const pile = [front, ...books.filter(w => w !== front)].slice(0, 3);
   return `<button class="saga" data-act="saga" data-id="${esc(key)}" aria-label="${esc(name)}: ${read} de ${total} leídos. ${label}"><div class="stackc">${pile.map(w => `<div>${workCover(w)}</div>`).join('')}<span class="state ${cls}"><i>${icon}</i>${read} / ${total}</span></div><span class="sname">${esc(name)}</span></button>`;
 }
@@ -304,7 +305,7 @@ V.perfil = () => {
   <div class="stack section">
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
-  <p class="tiny muted">Mi biblioteca · versión 6.0</p>
+  <p class="tiny muted">Mi biblioteca · versión 7.0</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Mi pantalla de inicio</h3><div class="stack">${HOME.map(([k, t]) => `<label class="row"><input type="checkbox" data-home="${k}"${show.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</div></div>
   <div class="panel"><h3>Géneros, tropes y autores</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${Object.entries(TAXO).map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>

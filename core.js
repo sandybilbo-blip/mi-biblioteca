@@ -168,6 +168,13 @@ function setSagaTotal(name, total) {
   if (!name || (!num(total) && !DB.get(sagaId(name)))) return;
   DB.put({ id: sagaId(name), type: 'saga', name, total: num(total) });
 }
+/* ¿Se puede leer ya? Si lo tienes o lo has leído, sí; si no, manda la fecha y, sin ella, un año anterior al actual. */
+function isOut(w) {
+  if (readingsOf(w).some(r => r.status !== 'Pendiente')) return true;
+  if (DB.where('copy', 'workId', w.id).some(c => c.state !== 'Lista de deseos')) return true;
+  const now = today(), year = num(now.slice(0, 4));
+  return editionsOf(w).some(e => e.published ? e.published <= now : num(e.year) > 0 && num(e.year) < year);
+}
 const ubicaciones = () => DB.all('location').sort((a, b) => a.path.localeCompare(b.path));
 
 /* Crea obra + edición + (ejemplar) + (lectura) a partir de un registro plano */
@@ -175,7 +182,7 @@ function createBook(d) {
   let w = d.workId && DB.get(d.workId);
   if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], saga: d.saga || '', sagaNumber: d.sagaNumber || '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
   const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: (d.published || '').slice(0, 4) || d.year || '', published: d.published || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], binding: d.binding || '', cover: d.cover || '' });
-  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '' });
+  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '', price: d.price || '', shop: d.shop || '' });
   return { work: w, edition: e };
 }
 
