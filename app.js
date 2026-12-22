@@ -1,0 +1,122 @@
+/* Navegación y acciones. */
+'use strict';
+const App = {
+  route() { return location.hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch { return p; } }); },
+  refresh() {
+    let [page, a, b] = this.route(); if (!V[page]) page = 'inicio';
+    const y = scrollY;
+    $('#view').innerHTML = V[page](a, b);
+    const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca' }[page] || page;
+    $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
+    scrollTo(0, y); Timer.draw();
+  }
+};
+
+const ACTIONS = {
+  add: () => addBook(),
+  'lib-status': id => { lib.status = id; App.refresh(); },
+  view: id => { store.set('view', id); App.refresh(); },
+  'edit-work': id => editWork(DB.get(id)),
+  'del-work': id => deleteWork(DB.get(id)),
+  'find-editions': id => findEditions(DB.get(id)),
+  'add-edition': id => editEdition(DB.get(id)),
+  'edit-edition': id => { const e = DB.get(id); editEdition(DB.get(e.workId), e); },
+  'del-edition': id => deleteEdition(DB.get(id)),
+  'main-edition': id => { const e = DB.get(id); DB.put({ ...DB.get(e.workId), coverEditionId: id }); App.refresh(); },
+  'add-copy': id => editCopy(DB.get(id)),
+  'edit-copy': id => { const c = DB.get(id); editCopy(DB.get(c.editionId), c); },
+  'del-copy': id => confirmDo('¿Eliminar este ejemplar?', () => DB.remove(id)),
+  'add-reading': id => {
+    const w = DB.get(id);
+    if (readingsOf(w).some(r => r.status === 'Leyendo') && !confirm('Ya tienes una lectura en curso de este libro. Para apuntar avances usa «Actualizar» o «Sesión».\n\n¿Quieres abrir otra lectura distinta?')) return;
+    editReading(w);
+  },
+  'edit-reading': id => { const r = DB.get(id); editReading(DB.get(r.workId), r); },
+  'del-reading': id => confirmDo('¿Eliminar esta lectura y sus sesiones?', () => DB.remove(id, ...DB.where('session', 'readingId', id).map(s => s.id))),
+  session: id => addSession(DB.get(id)),
+  'pick-session': () => {
+    const works = DB.all('work').sort((a, b) => (statusOf(b) === 'Leyendo') - (statusOf(a) === 'Leyendo') || a.title.localeCompare(b.title));
+    if (!works.length) return toast('Primero añade un libro.');
+    formModal('¿Qué has leído?', [['id', 'Libro', 'select', { full: true, options: works.map(w => [w.id, w.title]) }]], {}, v => { setTimeout(() => addSession(DB.get(v.id))); }, { save: 'Continuar' });
+  },
+  timer: id => Timer.start(id),
+  'del-session': id => confirmDo('¿Eliminar esta sesión?', () => DB.remove(id)),
+  'add-note': id => editNote(null, id && DB.get(id)),
+  'edit-note': id => editNote(DB.get(id)),
+  'del-note': id => confirmDo('¿Eliminar esta anotación?', () => DB.remove(id)),
+  favorite: id => { const w = DB.get(id); DB.put({ ...w, favorite: !w.favorite }); App.refresh(); },
+  emotion: (id, el) => { const w = DB.get(id), v = el.dataset.v, list = w.emotions || []; DB.put({ ...w, emotions: list.includes(v) ? list.filter(x => x !== v) : [...list, v] }); App.refresh(); },
+  'new-collection': () => editCollection(),
+  'edit-collection': id => editCollection(DB.get(id)),
+  'del-collection': id => confirmDo('¿Eliminar esta colección? Los libros no se borran.', () => { DB.remove(id); location.hash = '#/colecciones'; }),
+  pick: id => pickBooks(DB.get(id)),
+  'new-goal': () => editGoal(),
+  'edit-goal': id => editGoal(DB.get(id)),
+  'del-goal': id => confirmDo('¿Eliminar este objetivo?', () => DB.remove(id)),
+  month: step => { const [y, m] = diary.month.split('-').map(Number); diary.month = today(new Date(y, m - 1 + +step, 1)).slice(0, 7); diary.day = ''; App.refresh(); },
+  day: id => { diary.day = diary.day === id ? '' : id; App.refresh(); },
+  export: () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(exportData())], { type: 'application/json' }));
+    a.download = `mi-biblioteca-copia-${today()}.json`; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  },
+  'sync-now': async () => { await Sync.run(); toast(Sync.status || 'Sin conexión'); },
+  'sync-out': () => { Sync.logout(); App.refresh(); },
+  'del-location': id => confirmDo('¿Quitar esta ubicación de la lista? Los ejemplares conservan el texto.', () => DB.remove(id)),
+  returned: id => { const c = DB.get(id); DB.put({ ...c, loanBack: today(), state: c.state === 'Prestado' ? 'En propiedad' : c.state }); App.refresh(); }
+};
+
+function bind() {
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-act]'); if (a) return ACTIONS[a.dataset.act]?.(a.dataset.id, a);
+    const t = e.target.closest('[data-t]'); if (t) return Timer.click(t.dataset.t);
+    if (e.target.matches('[data-photo]')) return showPhoto(e.target.src);
+    const tab = e.target.closest('a[data-replace]'); if (tab) { e.preventDefault(); history.replaceState(null, '', tab.hash); App.refresh(); }
+  });
+  const view = $('#view');
+  view.addEventListener('input', e => {
+    if (e.target.dataset.lib === 'q') { lib.q = e.target.value; $('#libResults').innerHTML = libResults(); }
+    if ('size' in e.target.dataset) { store.set('size', +e.target.value); document.documentElement.style.setProperty('--cover', e.target.value + 'px'); }
+  });
+  view.addEventListener('change', async e => {
+    const t = e.target, d = t.dataset;
+    if (d.lib && d.lib !== 'q') { lib[d.lib] = t.value; $('#libResults').innerHTML = libResults(); }
+    if ('year' in d) { stats.year = t.value; App.refresh(); }
+    if (d.text) DB.put({ ...DB.get(d.id), [d.text]: t.value });
+    if (d.check) DB.put({ ...DB.get(d.id), [d.check]: t.checked });
+    if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
+    if (d.home) { store.set('home', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
+    if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
+    if ('import' in d && t.files[0]) {
+      try { toast(await importData(JSON.parse(await t.files[0].text()))); App.refresh(); }
+      catch (err) { alert('No se ha podido importar: ' + err.message); }
+    }
+  });
+  view.addEventListener('submit', async e => {
+    if (e.target.id !== 'syncForm') return;
+    e.preventDefault();
+    const f = e.target.elements, button = $('button', e.target); button.disabled = true;
+    try { await Sync.login(f.url.value, f.key.value, f.email.value, f.password.value); App.refresh(); toast(Sync.status); }
+    catch (err) { button.disabled = false; alert(err.message); }
+  });
+  view.addEventListener('rated', e => {
+    const box = e.target.closest('[data-work]');
+    if (box && e.detail.name === 'work') { DB.put({ ...DB.get(box.dataset.work), rating: e.detail.value }); App.refresh(); }
+  });
+  addEventListener('hashchange', () => { $$('.back').forEach(m => m.close()); App.refresh(); scrollTo(0, 0); });
+  addEventListener('online', () => Sync.run());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) Sync.run(); });
+}
+
+(async () => {
+  try { await DB.open(); }
+  catch { $('#view').innerHTML = '<div class="empty"><b>No se puede abrir el almacenamiento</b>Comprueba que no estés en una ventana privada.</div>'; return; }
+  DB.onChange = () => Sync.schedule();
+  document.documentElement.style.setProperty('--cover', store.get('size', 150) + 'px');
+  bind(); App.refresh(); Sync.run();
+  setInterval(() => Timer.draw(), 1000);
+  setInterval(() => { if (!document.hidden) Sync.run(); }, 60000);
+  navigator.storage?.persist?.();
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
+})();

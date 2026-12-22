@@ -1,0 +1,135 @@
+/* Datos: cada cosa (obra, edición, ejemplar, lectura…) es un registro independiente.
+   Se guardan en IndexedDB y, si se activa, se sincronizan registro a registro. */
+'use strict';
+const DB = {
+  map: new Map(), idb: null, onChange: () => {},
+  async open() {
+    this.idb = await new Promise((ok, ko) => {
+      const r = indexedDB.open('mi-biblioteca', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('records', { keyPath: 'id' });
+      r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+    });
+    const all = await new Promise((ok, ko) => {
+      const r = this.idb.transaction('records').objectStore('records').getAll();
+      r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+    });
+    all.forEach(x => this.map.set(x.id, x));
+  },
+  write(records) {
+    if (!records.length) return Promise.resolve();
+    records.forEach(r => this.map.set(r.id, r));
+    return new Promise((ok, ko) => {
+      const t = this.idb.transaction('records', 'readwrite');
+      records.forEach(r => t.objectStore('records').put(r));
+      t.oncomplete = ok;
+      t.onerror = t.onabort = () => { alert('No se ha podido guardar. Puede que el dispositivo no tenga espacio libre.'); ko(t.error); };
+    });
+  },
+  get(id) { const r = this.map.get(id); return r && !r.deleted ? r : null; },
+  all(type) { const out = []; for (const r of this.map.values()) if (r.type === type && !r.deleted) out.push(r); return out.sort((a, b) => a.created - b.created); },
+  where(type, key, val) { return this.all(type).filter(r => r[key] === val); },
+  stamp(obj) {
+    const now = Date.now(), old = obj.id && this.map.get(obj.id);
+    return { ...old, ...obj, id: obj.id || uid(), created: obj.created || old?.created || now, updatedAt: Math.max(now, (old?.updatedAt || 0) + 1), deleted: false, dirty: 1 };
+  },
+  put(obj) { const r = this.stamp(obj); this.write([r]); this.onChange(); return r; },
+  remove(...ids) {
+    const gone = ids.map(id => this.map.get(id)).filter(Boolean)
+      .map(r => ({ id: r.id, type: r.type, created: r.created, updatedAt: Math.max(Date.now(), r.updatedAt + 1), deleted: true, dirty: 1 }));
+    this.write(gone); this.onChange();
+  }
+};
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+
+/* ---------- utilidades ---------- */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s = '') => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const num = v => Number(v) || 0;
+const uniq = a => [...new Set(a.filter(Boolean))];
+const list = s => uniq(String(s || '').split(/[,;]/).map(x => x.trim()));
+const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fdate = s => s ? new Date(s + 'T12:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const clock = secs => [secs / 3600, secs / 60 % 60, secs % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+const hm = min => min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.round(min)} min`;
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('mb.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('mb.' + k, JSON.stringify(v)); } catch { } } };
+const safeSrc = u => /^(https?:\/\/|data:image\/)/i.test(u || '') ? u : '';
+
+/* ---------- catálogo ---------- */
+const STATUS = ['Pendiente', 'Leyendo', 'Leído', 'En pausa', 'Abandonado'];
+const FORMATS = ['Libro físico', 'Libro electrónico (ebook)', 'Audiolibro'];
+const OWN = ['En propiedad', 'Prestado', 'Lista de deseos', 'Vendido', 'Regalado', 'Perdido'];
+const EMOTIONS = ['🥹 Me ha emocionado', '😂 Me ha hecho reír', '💔 Me ha roto el corazón', '😮 Me ha sorprendido', '🥰 Me ha enamorado', '😠 Me ha enfadado', '🤯 Me ha volado la cabeza', '🥱 Me ha aburrido', '🕊️ Me ha dejado en paz', '😶 Me ha dejado sin palabras'];
+
+const editionsOf = w => DB.where('edition', 'workId', w.id);
+const copiesOf = e => DB.where('copy', 'editionId', e.id);
+const readingsOf = w => DB.where('reading', 'workId', w.id).sort((a, b) => (a.start || a.finish || '').localeCompare(b.start || b.finish || '') || a.created - b.created);
+const mainEdition = w => DB.get(w.coverEditionId) || editionsOf(w)[0];
+const authorsText = w => (w.authors || []).join(', ') || 'Autor desconocido';
+function statusOf(w) {
+  const r = readingsOf(w);
+  for (const s of ['Leyendo', 'En pausa']) if (r.some(x => x.status === s)) return s;
+  if (r.some(x => x.status === 'Leído')) return 'Leído';
+  return r.length ? r[r.length - 1].status : 'Pendiente';
+}
+const ownedCopies = w => editionsOf(w).flatMap(copiesOf);
+const isWish = w => ownedCopies(w).some(c => c.state === 'Lista de deseos');
+
+/* Progreso de una lectura, siempre calculado sobre SU edición (cada una tiene sus páginas). */
+function percent(r) {
+  if (r.status === 'Leído') return 100;
+  const e = DB.get(r.editionId) || r.snapshot || {};
+  if (r.unit === 'pages') return num(e.pages) ? Math.min(100, num(r.current) / num(e.pages) * 100) : 0;
+  if (r.unit === 'minutes') return num(e.minutes) ? Math.min(100, num(r.current) / num(e.minutes) * 100) : 0;
+  return Math.min(100, num(r.current));
+}
+function progressText(r) {
+  const e = DB.get(r.editionId) || r.snapshot || {}, p = Math.round(percent(r));
+  if (r.unit === 'pages') return `${num(r.current)}${num(e.pages) ? ' / ' + num(e.pages) : ''} págs.${num(e.pages) ? ` · ${p} %` : ''}`;
+  if (r.unit === 'minutes') return `${hm(num(r.current))}${num(e.minutes) ? ` de ${hm(num(e.minutes))} · ${p} %` : ''}`;
+  return `${p} %`;
+}
+const unitFor = e => e?.format === 'Audiolibro' ? 'minutes' : e?.format === FORMATS[1] && !num(e.pages) ? 'percent' : num(e?.pages) ? 'pages' : 'percent';
+const snapshot = e => e ? { language: e.language, publisher: e.publisher, format: e.format, pages: e.pages, minutes: e.minutes, cover: e.cover, year: e.year } : null;
+const editionLabel = e => e ? [e.language || 'Idioma sin indicar', e.publisher, e.year, e.format].filter(Boolean).join(' · ') : 'Edición sin indicar';
+
+const ubicaciones = () => DB.all('location').sort((a, b) => a.path.localeCompare(b.path));
+
+/* Crea obra + edición + (ejemplar) + (lectura) a partir de un registro plano */
+function createBook(d) {
+  let w = d.workId && DB.get(d.workId);
+  if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], saga: d.saga || '', sagaNumber: d.sagaNumber || '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
+  const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: d.year || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], cover: d.cover || '' });
+  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [] });
+  return { work: w, edition: e };
+}
+
+/* ---------- copias de seguridad e importación (incluye la versión 0.5) ---------- */
+function exportData() {
+  return { app: 'mi-biblioteca', version: 1, exportedAt: new Date().toISOString(), records: [...DB.map.values()].filter(r => !r.deleted).map(({ dirty, ...r }) => r) };
+}
+async function importData(json) {
+  if (Array.isArray(json?.records)) {
+    const valid = json.records.filter(r => r && typeof r.id === 'string' && typeof r.type === 'string');
+    await DB.write(valid.map(r => ({ ...r, updatedAt: Math.max(Date.now(), (DB.map.get(r.id)?.updatedAt || 0) + 1), deleted: false, dirty: 1 })));
+    DB.onChange(); return `${valid.filter(r => r.type === 'work').length} libros importados.`;
+  }
+  const old = Array.isArray(json) ? json : json?.books;
+  if (!Array.isArray(old)) throw new Error('El archivo no parece una copia de Mi biblioteca.');
+  let n = 0; const works = new Map();
+  for (const b of old) {
+    const key = b.editionId || b.id;
+    if (!b.title || DB.map.has('v05-' + key)) continue;
+    const wid = works.get(b.workId) || 'v05w-' + (b.workId || b.id);
+    works.set(b.workId, wid);
+    const created = b.created || Date.now();
+    if (!DB.get(wid)) DB.put({ id: wid, created, type: 'work', title: b.title, authors: list(b.author), genres: [], tags: [], saga: '', synopsis: '', rating: num(b.rating), review: b.review || '', note: b.notes || '', emotions: [] });
+    const e = DB.put({ id: 'v05-' + key, created, type: 'edition', workId: wid, title: '', language: b.language || '', publisher: b.publisher || '', year: b.year || '', pages: b.pages || '', isbn: b.isbn || '', format: b.format === 'Ebook' ? FORMATS[1] : b.format || FORMATS[0], cover: b.cover || '' });
+    DB.put({ type: 'copy', editionId: e.id, workId: wid, state: 'En propiedad', photos: [] });
+    if ((b.status && b.status !== 'Pendiente') || b.startDate || b.finishDate || num(b.progress))
+      DB.put({ type: 'reading', workId: wid, editionId: e.id, snapshot: snapshot(e), status: b.status === 'Pendiente' ? 'Leyendo' : b.status, start: b.startDate || '', finish: b.finishDate || '', unit: 'percent', current: num(b.progress), rating: 0, review: '' });
+    n++;
+  }
+  return `${n} libros importados desde la versión 0.5.`;
+}

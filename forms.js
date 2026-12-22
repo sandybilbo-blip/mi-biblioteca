@@ -1,0 +1,303 @@
+/* Todas las ventanas de alta y edición. */
+'use strict';
+const allOf = (type, key) => DB.all(type).flatMap(r => [].concat(r[key] || []));
+
+const editionFields = () => [
+  ['title', 'Título de esta edición (si cambia)', 'text', { full: true }],
+  ['format', 'Formato', 'select', { options: FORMATS }],
+  ['language', 'Idioma', 'text', { suggest: ['Español', 'Inglés', 'Euskera', 'Catalán', 'Gallego', 'Francés', ...allOf('edition', 'language')] }],
+  ['publisher', 'Editorial', 'text', { suggest: allOf('edition', 'publisher') }],
+  ['year', 'Año', 'number'], ['pages', 'Páginas', 'number'], ['minutes', 'Duración en minutos (audiolibro)', 'number'],
+  ['isbn', 'ISBN'], ['binding', 'Encuadernación / plataforma', 'text', { suggest: ['Tapa dura', 'Tapa blanda', 'Bolsillo', 'Kindle', 'Kobo', 'Audible', 'Storytel'] }],
+  ['translator', 'Traducción'], ['illustrator', 'Ilustración'], ['narrator', 'Narración (audiolibro)'],
+  ['cover', 'Dirección (URL) de la portada', 'text', { full: true }]
+];
+const workFields = () => [
+  ['title', 'Título', 'text', { required: true, full: true }],
+  ['authors', 'Autor/a (separa varios con comas)', 'text', { full: true, suggest: allOf('work', 'authors') }],
+  ['originalTitle', 'Título original'],
+  ['genres', 'Géneros y subgéneros (con comas)', 'text', { suggest: ['Fantasía', 'Fantasía romántica', 'Ciencia ficción', 'Romance', 'Misterio', 'Thriller', 'Terror', 'Histórica', 'Clásicos', 'Ensayo', 'Poesía', 'Juvenil', 'Cómic', ...allOf('work', 'genres')] }],
+  ['tags', 'Etiquetas (con comas)', 'text', { suggest: allOf('work', 'tags') }],
+  ['saga', 'Saga o serie', 'text', { suggest: DB.all('work').map(w => w.saga) }], ['sagaNumber', 'Nº en la saga', 'number'],
+  ['characters', 'Personajes favoritos', 'textarea'], ['synopsis', 'Sinopsis', 'textarea']
+];
+
+/* Añade el campo de subir portada a un formulario de edición */
+function coverUpload(m) {
+  const input = m.querySelector('[name=cover]');
+  const box = document.createElement('div'); box.className = 'full';
+  box.innerHTML = `<label>O sube una foto desde tu dispositivo<input type="file" accept="image/*"></label>`;
+  input.closest('label').after(box);
+  $('input', box).onchange = async e => {
+    if (!e.target.files[0]) return;
+    try { input.value = await shrinkImage(e.target.files[0]); toast('Portada preparada. Pulsa Guardar.'); }
+    catch (err) { toast(err.message); }
+  };
+}
+
+/* ---------- añadir un libro ---------- */
+function addBook(preset = {}) {
+  const dup = [['existing', '¿Es otra edición de un libro que ya tienes?', 'select', { full: true, options: [['', 'No, es un libro nuevo'], ...DB.all('work').sort((a, b) => a.title.localeCompare(b.title)).map(w => [w.id, `${w.title} — ${authorsText(w)}`])] }]];
+  const basic = [
+    ...workFields().slice(0, 2),
+    ['format', 'Formato', 'select', { options: FORMATS }],
+    ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Lista de deseos', 'Prestado', ['', 'No registrar ejemplar']] }],
+    ['status', 'Lectura', 'select', { options: STATUS }],
+    ['genres', 'Géneros (con comas)', 'text', { suggest: allOf('work', 'genres') }]
+  ];
+  const extra = editionFields().filter(f => !['title', 'format', 'translator', 'illustrator', 'narrator', 'binding'].includes(f[0]));
+  let found = {};
+  const search = `<div class="panel" style="margin-bottom:14px"><b>Buscar información del libro</b><div class="row" style="flex-wrap:nowrap;margin-top:8px"><input id="q" placeholder="Título, autor o ISBN" aria-label="Buscar en catálogos"><button type="button" class="btn primary" id="go">Buscar</button></div><div class="row" style="margin-top:8px"><button type="button" class="btn small" id="scan">📷 Escanear ISBN</button></div><video id="video" playsinline hidden></video><div id="status" class="small muted" aria-live="polite"></div><div id="results"></div></div>`;
+  let stop = null;
+  const m = formModal('Añadir un libro', [...dup, ...basic, ...extra], { status: 'Pendiente', own: 'En propiedad', ...preset }, v => {
+    const existing = v.existing && DB.get(v.existing);
+    if (!existing) {
+      const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
+      if (same && confirm(`Ya tienes «${same.title}». ¿Añadirlo como otra edición del mismo libro?\n\nAceptar: otra edición. Cancelar: libro aparte.`)) v.existing = same.id;
+    }
+    const { work, edition } = createBook({ ...v, workId: v.existing, authors: list(v.authors), genres: list(v.genres), synopsis: found.synopsis, olKey: found.olKey });
+    if (v.status !== 'Pendiente') DB.put({ type: 'reading', workId: work.id, editionId: edition.id, snapshot: snapshot(edition), status: v.status, start: v.status === 'Leyendo' ? today() : '', finish: '', unit: unitFor(edition), current: 0, rating: 0, review: '' });
+    stop?.(); toast('Libro guardado');
+    location.hash = `#/libro/${work.id}`;
+  }, { before: search });
+  coverUpload(m);
+  const closeOrig = m.close; m.close = () => { stop?.(); closeOrig(); };
+  $$('[data-close]', m).forEach(b => b.addEventListener('click', () => stop?.()));
+  const set = (k, v) => { if (v) m.querySelector(`[name="${k}"]`).value = v; };
+  const run = async () => {
+    const q = $('#q', m).value.trim(); if (!q) return;
+    $('#go', m).disabled = true; $('#results', m).innerHTML = ''; $('#status', m).textContent = 'Buscando…';
+    try {
+      const res = await searchCatalog(q);
+      $('#status', m).textContent = res.length ? `${res.length} resultados. Elige tu edición.` : 'Sin resultados. Puedes rellenar los datos a mano.';
+      res.forEach(d => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'result';
+        b.innerHTML = `${coverHTML(d.title, d.cover)}<span>${esc(d.title)}<small>${esc([d.authors.join(', '), d.publisher, d.year, d.language, d.isbn].filter(Boolean).join(' · '))}</small></span>`;
+        b.onclick = () => {
+          found = d;
+          for (const k of ['title', 'publisher', 'year', 'pages', 'isbn', 'language', 'cover']) m.querySelector(`[name="${k}"]`).value = d[k] || '';
+          set('authors', d.authors.join(', '));
+          $('#results', m).innerHTML = ''; $('#status', m).textContent = 'Datos añadidos abajo. Revisa que sean los de tu edición y guarda.';
+        };
+        $('#results', m).append(b);
+      });
+    } catch { $('#status', m).textContent = 'No se ha podido conectar con los catálogos. Rellena los datos a mano o inténtalo más tarde.'; }
+    $('#go', m).disabled = false;
+  };
+  $('#go', m).onclick = run;
+  $('#q', m).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+  $('#scan', m).onclick = async () => {
+    const video = $('#video', m);
+    if (stop) { stop(); stop = null; video.hidden = true; return; }
+    video.hidden = false; $('#status', m).textContent = 'Apunta al código de barras del libro…';
+    try { stop = await startScanner(video, code => { stop = null; video.hidden = true; $('#q', m).value = code; run(); }); }
+    catch { video.hidden = true; $('#status', m).textContent = 'No se puede usar la cámara. Necesita permiso y abrir la app desde su dirección https. También puedes escribir el ISBN.'; }
+  };
+}
+
+/* ---------- obra y ediciones ---------- */
+function editWork(w) {
+  formModal('Editar ficha', workFields(), { ...w, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', ') }, v => {
+    DB.put({ ...w, ...v, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags) });
+  });
+}
+function deleteWork(w) {
+  confirmDo(`¿Eliminar «${w.title}»?\n\nSe borrarán también sus ediciones, ejemplares, lecturas, sesiones y notas.`, () => {
+    const ids = [w.id];
+    for (const t of ['edition', 'copy', 'reading', 'session', 'note']) ids.push(...DB.where(t, 'workId', w.id).map(r => r.id));
+    DB.remove(...ids); location.hash = '#/biblioteca';
+  });
+}
+function editEdition(w, e) {
+  coverUpload(formModal(e ? 'Editar edición' : 'Añadir edición', [...editionFields(), ...(e ? [] : [['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Lista de deseos', ['', 'No registrar ejemplar']] }]])], e || { own: 'En propiedad' }, v => {
+    if (e) DB.put({ ...e, ...v });
+    else createBook({ ...v, editionTitle: v.title, workId: w.id });
+  }));
+}
+function deleteEdition(e) {
+  confirmDo('¿Eliminar esta edición y sus ejemplares?\n\nTus lecturas hechas con ella se conservan en el historial.', () => {
+    DB.where('reading', 'editionId', e.id).forEach(r => DB.put({ ...r, snapshot: snapshot(e) }));
+    DB.remove(e.id, ...copiesOf(e).map(c => c.id));
+  });
+}
+function findEditions(w) {
+  const m = modal('Buscar otras ediciones', `<div id="status" class="small muted">Buscando ediciones de «${esc(w.title)}»…</div><div class="chips" id="langs" style="margin-top:8px"></div><div id="results"></div>`);
+  searchEditions(w).then(({ olKey, editions }) => {
+    if (olKey && !w.olKey) w = DB.put({ ...w, olKey });
+    const mine = new Set(editionsOf(w).map(e => e.isbn).filter(Boolean));
+    let filter = '';
+    const draw = () => {
+      const show = editions.filter(e => !filter || e.language === filter).slice(0, 80);
+      $('#status', m).textContent = editions.length ? `${editions.length} ediciones encontradas. Pulsa la tuya para añadirla.` : 'No he encontrado otras ediciones. Puedes añadirla a mano.';
+      $('#results', m).innerHTML = show.map((e, i) => `<button class="result" data-i="${i}">${coverHTML(e.title, e.cover)}<span>${esc(e.title)}<small>${esc([e.language, e.publisher, e.year, e.pages && e.pages + ' págs.', e.isbn].filter(Boolean).join(' · '))}</small>${mine.has(e.isbn) ? '<small>✓ Ya la tienes</small>' : ''}</span></button>`).join('');
+      $$('#results .result', m).forEach(b => b.onclick = () => {
+        const e = show[b.dataset.i];
+        m.close(); editEdition(w, null);
+        const form = $$('.back form').pop();
+        for (const [k, v] of Object.entries(e)) if (form.elements[k]) form.elements[k].value = v ?? '';
+      });
+    };
+    const langs = uniq(editions.map(e => e.language)).slice(0, 8);
+    $('#langs', m).innerHTML = ['', ...langs].map(l => `<button class="chip${l === '' ? ' on' : ''}" data-l="${esc(l)}">${esc(l || 'Todos')}</button>`).join('');
+    $('#langs', m).onclick = ev => { const b = ev.target.closest('[data-l]'); if (!b) return; filter = b.dataset.l; $$('#langs .chip', m).forEach(x => x.classList.toggle('on', x === b)); draw(); };
+    draw();
+  }).catch(() => $('#status', m).textContent = 'No se ha podido conectar con los catálogos.');
+}
+
+/* ---------- ejemplares y ubicaciones ---------- */
+function editCopy(e, c) {
+  let photos = [...(c?.photos || [])];
+  const m = formModal(c ? 'Editar ejemplar' : 'Añadir ejemplar', [
+    ['state', 'Estado de posesión', 'select', { options: OWN }],
+    ['location', 'Ubicación (Sala > Mueble > Balda)', 'text', { suggest: ubicaciones().map(l => l.path), placeholder: 'Salón > Estantería grande > Balda 3' }],
+    ['position', 'Posición / detalle'], ['condition', 'Conservación', 'select', { options: [['', 'Sin indicar'], 'Como nuevo', 'Muy bueno', 'Bueno', 'Usado', 'Deteriorado'] }],
+    ['bought', 'Fecha de adquisición', 'date'], ['price', 'Precio (€)', 'number'], ['shop', 'Lugar de compra'],
+    ['loanTo', 'Prestado a'], ['loanDate', 'Fecha del préstamo', 'date'], ['loanDue', 'Devolución prevista', 'date'], ['loanBack', 'Devuelto el', 'date'],
+    ['notes', 'Notas del ejemplar', 'textarea']
+  ], c || { state: 'En propiedad' }, v => {
+    v.location = v.location.split('>').map(x => x.trim()).filter(Boolean).join(' > ');
+    if (v.location && !ubicaciones().some(l => l.path === v.location)) DB.put({ type: 'location', path: v.location });
+    DB.put({ ...c, ...v, type: 'copy', editionId: e.id, workId: e.workId, photos });
+  });
+  const box = document.createElement('div');
+  box.innerHTML = `<label class="small muted">Fotos de tu ejemplar (dedicatorias, anotaciones…)<input type="file" accept="image/*" multiple></label><div class="thumbs" style="margin-top:8px"></div>`;
+  $('.actions', m).before(box);
+  const draw = () => {
+    $('.thumbs', box).innerHTML = photos.map((p, i) => `<figure><img src="${esc(safeSrc(p))}" alt="Foto ${i + 1}"><button type="button" data-i="${i}" aria-label="Quitar foto">×</button></figure>`).join('');
+    $$('.thumbs button', box).forEach(b => b.onclick = () => { photos.splice(b.dataset.i, 1); draw(); });
+    $$('.thumbs img', box).forEach(img => img.onclick = () => showPhoto(img.src));
+  };
+  $('input', box).onchange = async ev => { for (const f of ev.target.files) { try { photos.push(await shrinkImage(f, 900)); } catch (err) { toast(err.message); } } ev.target.value = ''; draw(); };
+  draw();
+}
+const showPhoto = src => modal('Foto', `<img src="${esc(src)}" alt="Foto del ejemplar" style="width:100%;border-radius:12px">`);
+
+/* ---------- lecturas, sesiones y notas ---------- */
+const editionOptions = w => [...editionsOf(w).map(e => [e.id, editionLabel(e)]), ['', 'Sin indicar']];
+function editReading(w, r) {
+  const fields = [
+    ['editionId', 'Edición utilizada', 'select', { full: true, options: editionOptions(w) }],
+    ['status', 'Estado', 'select', { options: STATUS.slice(1) }],
+    ['unit', 'Medir el progreso en', 'select', { options: [['pages', 'Páginas'], ['percent', 'Porcentaje'], ['minutes', 'Minutos escuchados']] }],
+    ['current', 'Voy por (página, % o minuto)', 'number'],
+    ['start', 'Fecha de inicio', 'date'], ['finish', 'Fecha de fin', 'date'],
+    ['rating', 'Valoración de esta lectura (opcional)', 'rate'], ['review', 'Impresiones de esta lectura', 'textarea']
+  ];
+  const first = mainEdition(w);
+  const m = formModal(r ? 'Editar lectura' : 'Nueva lectura', fields, r || { editionId: first?.id || '', status: 'Leyendo', unit: unitFor(first), start: today() }, v => {
+    const e = DB.get(v.editionId);
+    if (v.status === 'Leído' && !v.finish && r && r.status !== 'Leído') v.finish = today();
+    if (v.start && v.finish && v.finish < v.start) { toast('La fecha de fin es anterior a la de inicio.'); return false; }
+    DB.put({ ...r, ...v, type: 'reading', workId: w.id, snapshot: e ? snapshot(e) : r?.snapshot || null });
+  });
+  if (!r) m.querySelector('[name=editionId]').onchange = e => m.querySelector('[name=unit]').value = unitFor(DB.get(e.target.value));
+}
+function addSession(w, preset = {}) {
+  const active = readingsOf(w).filter(r => r.status === 'Leyendo' || r.status === 'En pausa');
+  let reading = active[active.length - 1];
+  const eds = editionsOf(w);
+  const fields = [
+    ['readingId', 'Lectura', 'select', { full: true, options: [...active.map(r => [r.id, editionLabel(DB.get(r.editionId) || r.snapshot)]), ['', 'Empezar una lectura nueva']] }],
+    ...(active.length ? [] : [['editionId', 'Edición', 'select', { full: true, options: editionOptions(w) }]]),
+    ['date', 'Día', 'date', { required: true }], ['minutes', 'Minutos leídos', 'number'],
+    ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas (si no, se calculan)', 'number'],
+    ['note', 'Nota de la sesión', 'textarea']
+  ];
+  formModal(`Sesión de lectura · ${w.title}`, fields, { readingId: reading?.id || '', editionId: eds[0]?.id, date: today(), ...preset }, v => {
+    reading = v.readingId && DB.get(v.readingId);
+    if (!reading) {
+      const e = DB.get(v.editionId) || eds[0];
+      reading = DB.put({ type: 'reading', workId: w.id, editionId: e?.id || '', snapshot: snapshot(e), status: 'Leyendo', start: v.date, finish: '', unit: unitFor(e), current: 0, rating: 0, review: '' });
+    }
+    let pages = num(v.pages);
+    if (v.to !== '') {
+      if (!pages && reading.unit === 'pages') pages = Math.max(0, num(v.to) - num(reading.current));
+      DB.put({ ...reading, current: Math.max(num(v.to), 0) });
+    }
+    DB.put({ type: 'session', workId: w.id, readingId: reading.id, date: v.date, minutes: num(v.minutes), pages, note: v.note });
+    toast('Sesión guardada');
+  });
+}
+function editNote(n, w) {
+  formModal(n ? 'Editar anotación' : 'Nueva anotación', [
+    ['workId', 'Libro', 'select', { full: true, options: [['', 'Sin libro (diario general)'], ...DB.all('work').map(x => [x.id, x.title])] }],
+    ['kind', 'Tipo', 'select', { options: ['Cita', 'Nota', 'Recuerdo'] }], ['date', 'Fecha', 'date'],
+    ['page', 'Página o capítulo'], ['spoiler', 'Contiene spoilers', 'checkbox'], ['text', 'Texto', 'textarea', { rows: 6 }]
+  ], n || { workId: w?.id || '', kind: 'Cita', date: today() }, v => {
+    if (!v.text) { toast('Escribe algo antes de guardar.'); return false; }
+    DB.put({ ...n, ...v, type: 'note' });
+  });
+}
+
+/* ---------- temporizador (sigue contando aunque cierres la app) ---------- */
+const Timer = {
+  start(workId) {
+    if (store.get('timer')) return toast('Ya hay un temporizador en marcha.');
+    store.set('timer', { workId, since: Date.now(), acc: 0 }); this.draw(); toast('Temporizador en marcha. ¡Disfruta!');
+  },
+  seconds(t) { return t.acc + (t.since ? (Date.now() - t.since) / 1000 : 0); },
+  draw() {
+    const t = store.get('timer'), el = $('#timer'), w = t && DB.get(t.workId);
+    el.hidden = !w; if (!w) return;
+    el.innerHTML = `<span>⏱ ${clock(this.seconds(t))}</span><button data-t="pause">${t.since ? 'Pausa' : 'Seguir'}</button><button data-t="stop">Terminar</button>`;
+    el.title = w.title;
+  },
+  click(action) {
+    const t = store.get('timer'); if (!t) return;
+    if (action === 'pause') { t.acc = this.seconds(t); t.since = t.since ? 0 : Date.now(); store.set('timer', t); }
+    else {
+      const minutes = Math.max(1, Math.round(this.seconds(t) / 60)); store.set('timer', null);
+      const w = DB.get(t.workId); if (w) addSession(w, { minutes });
+    }
+    this.draw();
+  }
+};
+
+/* ---------- colecciones y objetivos ---------- */
+const RULES = [['status', 'Estado de lectura'], ['genre', 'Género'], ['tag', 'Etiqueta'], ['author', 'Autor/a'], ['saga', 'Saga'], ['format', 'Formato'], ['language', 'Idioma'], ['rating', 'Valoración mínima'], ['favorite', 'Favoritos'], ['wish', 'Lista de deseos']];
+function matches(w, field, value) {
+  const v = norm(value);
+  switch (field) {
+    case 'status': return norm(statusOf(w)) === v;
+    case 'genre': return (w.genres || []).some(g => norm(g) === v);
+    case 'tag': return (w.tags || []).some(g => norm(g) === v);
+    case 'author': return (w.authors || []).some(g => norm(g) === v);
+    case 'saga': return norm(w.saga) === v;
+    case 'format': return editionsOf(w).some(e => norm(e.format).includes(v));
+    case 'language': return editionsOf(w).some(e => norm(e.language) === v);
+    case 'rating': return num(w.rating) >= num(value);
+    case 'favorite': return !!w.favorite;
+    case 'wish': return isWish(w);
+    default: return false;
+  }
+}
+const collectionWorks = c => DB.all('work').filter(w => c.smart ? matches(w, c.field, c.value) : (c.workIds || []).includes(w.id));
+function editCollection(c) {
+  formModal(c ? 'Editar colección' : 'Nueva colección', [
+    ['name', 'Nombre', 'text', { required: true, full: true }], ['description', 'Descripción', 'textarea', { rows: 2 }],
+    ['color', 'Color', 'color'], ['smart', 'Lista inteligente (se rellena sola)', 'checkbox'],
+    ['field', 'Regla: incluir libros por…', 'select', { options: RULES }],
+    ['value', 'Valor (ej. Fantasía, Leído, 4)', 'text', { suggest: [...STATUS, ...allOf('work', 'genres'), ...allOf('work', 'tags'), ...allOf('work', 'authors')] }]
+  ], c || { color: '#d9c8ee' }, v => { DB.put({ ...c, ...v, type: 'collection', workIds: c?.workIds || [] }); });
+}
+function pickBooks(c) {
+  const works = DB.all('work').sort((a, b) => a.title.localeCompare(b.title)), chosen = new Set(c.workIds || []);
+  const m = modal(`Libros de «${c.name}»`, `<input placeholder="Buscar…" aria-label="Buscar libro"><div id="picks" style="max-height:45vh;overflow:auto;margin:10px 0"></div><div class="actions"><button class="btn primary" data-save>Guardar</button></div>`);
+  const draw = q => $('#picks', m).innerHTML = works.filter(w => norm(w.title + authorsText(w)).includes(norm(q))).map(w => `<label class="row" style="flex-wrap:nowrap;padding:6px"><input type="checkbox" value="${esc(w.id)}"${chosen.has(w.id) ? ' checked' : ''}> <span>${esc(w.title)} <small class="muted">${esc(authorsText(w))}</small></span></label>`).join('') || '<p class="muted">No hay libros.</p>';
+  $('input', m).oninput = e => draw(e.target.value);
+  $('#picks', m).onchange = e => e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);
+  $('[data-save]', m).onclick = () => { DB.put({ ...c, workIds: [...chosen] }); m.close(); App.refresh(); };
+  draw('');
+}
+function editGoal(g) {
+  formModal(g ? 'Editar objetivo' : 'Nuevo objetivo', [
+    ['name', 'Nombre (ej. Mi año de fantasía)', 'text', { required: true, full: true }],
+    ['metric', 'Contar', 'select', { options: [['books', 'Libros leídos'], ['pages', 'Páginas leídas']] }], ['target', 'Meta', 'number', { required: true }],
+    ['period', 'Periodo', 'select', { options: [['year', 'Año'], ['month', 'Mes']] }], ['date', 'Año (2027) o mes (2027-01)', 'text', { required: true }],
+    ['field', 'Reto: solo libros de… (opcional)', 'select', { options: [['', 'Todos'], ['genre', 'Un género'], ['author', 'Un autor/a'], ['saga', 'Una saga'], ['tag', 'Una etiqueta']] }],
+    ['value', 'Cuál', 'text', { suggest: [...allOf('work', 'genres'), ...allOf('work', 'authors'), ...DB.all('work').map(w => w.saga)] }]
+  ], g || { metric: 'books', period: 'year', date: String(new Date().getFullYear()) }, v => {
+    if (!(v.period === 'year' ? /^\d{4}$/ : /^\d{4}-(0[1-9]|1[0-2])$/).test(v.date)) { toast(v.period === 'year' ? 'Escribe el año, por ejemplo 2027.' : 'Escribe el mes así: 2027-01.'); return false; }
+    DB.put({ ...g, ...v, type: 'goal' });
+  });
+}
