@@ -172,3 +172,12 @@ video{width:100%;border-radius:14px;background:#000;max-height:55vh}
 .progress{display:flex;align-items:center;gap:10px}.progress .bar{flex:1}
 .progress b{background:#eadffb;color:#5b35b5;border-radius:99px;padding:2px 9px;font-size:13px;white-space:nowrap}
 @media(max-width:600px){.trio{gap:7px}.trio .panel{padding:10px 7px}.stackc{padding-right:13px}.month-grid{gap:4px}.calendar{padding:10px}}
+
+.open{display:flex;justify-content:center;width:100%;padding:0;text-decoration:none}
+.stackc{width:min(150px,100%);text-align:center}.stackc .cover{width:100%}
+.popgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:10px}
+.popgrid a{text-decoration:none;color:inherit;min-width:0}
+.popgrid small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+.pickrow{display:flex;gap:10px;align-items:center;padding:6px}
+.pickrow .cover{width:34px;flex:none;font-size:6px;padding:2px;border-radius:4px;box-shadow:none}
+.pickrow span{min-width:0}.pickrow small{display:block;color:var(--muted)}

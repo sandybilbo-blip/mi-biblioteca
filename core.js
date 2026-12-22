@@ -105,6 +105,7 @@ function percent(r) {
 }
 function progressText(r) {
   const e = DB.get(r.editionId) || r.snapshot || {}, p = Math.round(percent(r));
+  if (r.status === 'Leído' && totalOf(r) && r.unit !== 'percent') r = { ...r, current: totalOf(r) };
   if (r.unit === 'pages') return `${num(r.current)}${num(e.pages) ? ' / ' + num(e.pages) : ''} págs.${num(e.pages) ? ` · ${p} %` : ''}`;
   if (r.unit === 'minutes') return `${hm(num(r.current))}${num(e.minutes) ? ` de ${hm(num(e.minutes))} · ${p} %` : ''}`;
   return `${p} %`;
@@ -113,6 +114,39 @@ function progressText(r) {
 function totalOf(r) {
   const e = DB.get(r.editionId) || r.snapshot || {};
   return r.unit === 'pages' ? num(e.pages) : r.unit === 'minutes' ? num(e.minutes) : 100;
+}
+/* Las obras sin nota general toman la de su última lectura valorada. */
+function fillRatings() {
+  for (const w of DB.all('work')) {
+    if (num(w.rating) || w.ratingCleared) continue;
+    const r = readingsOf(w).filter(x => num(x.rating)).pop();
+    if (r) DB.put({ ...w, rating: num(r.rating) });
+  }
+}
+/* Recalcula el avance de una lectura y el tramo de cada sesión a partir de las sesiones. */
+function recalcReading(id, fallback = 0) {
+  const r = DB.get(id); if (!r) return null;
+  const sessions = DB.where('session', 'readingId', id).sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
+  const total = totalOf(r), cap = v => total ? Math.min(total, v) : v;
+  const first = sessions[0];
+  let pos = first ? num(first.from ?? (first.fromPct && total ? Math.round(first.fromPct * total / 100) : 0)) : fallback, end = null;
+  for (const s of sessions) {
+    const from = pos;
+    if (s.to !== undefined) pos = cap(num(s.to));
+    else if (r.unit === 'pages') pos = cap(pos + num(s.pages));
+    const next = { ...s };
+    if (total && (s.to !== undefined || r.unit === 'pages')) Object.assign(next, { fromPct: Math.min(100, from / total * 100), toPct: Math.min(100, pos / total * 100) });
+    if (s.autoPages) next.pages = Math.max(0, pos - from);
+    if (next.fromPct !== s.fromPct || next.toPct !== s.toPct || next.pages !== s.pages) DB.put(next);
+    if (!end && reachedEnd(r, pos)) end = s;
+  }
+  const next = { ...r, current: pos };
+  if (sessions.length && (!next.start || sessions[0].date < next.start)) next.start = sessions[0].date;
+  let finishedNow = false;
+  if (end && r.status !== 'Leído') { Object.assign(next, { status: 'Leído', finish: end.date, finishedBy: end.id }); finishedNow = true; }
+  else if (!end && r.status === 'Leído' && r.finishedBy) Object.assign(next, { status: 'Leyendo', finish: '', finishedBy: '' });
+  DB.put(next);
+  return { finishedNow };
 }
 const reachedEnd = (r, value) => totalOf(r) > 0 && num(value) >= totalOf(r);
 const unitFor = e => e?.format === 'Audiolibro' ? 'minutes' : e?.format === FORMATS[1] && !num(e.pages) ? 'percent' : num(e?.pages) ? 'pages' : 'percent';
@@ -126,7 +160,7 @@ function createBook(d) {
   let w = d.workId && DB.get(d.workId);
   if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], saga: d.saga || '', sagaNumber: d.sagaNumber || '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
   const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: (d.published || '').slice(0, 4) || d.year || '', published: d.published || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], cover: d.cover || '' });
-  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [] });
+  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [] });
   return { work: w, edition: e };
 }
 
