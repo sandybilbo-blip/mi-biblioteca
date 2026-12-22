@@ -1,4 +1,4 @@
-# Mi biblioteca · versión 7.0
+# Mi biblioteca · versión 8.0
 
 Tu biblioteca personal: obras, ediciones, ejemplares, lecturas, diario, estadísticas y colecciones.
 Gratis, sin anuncios y sin cuentas obligatorias.

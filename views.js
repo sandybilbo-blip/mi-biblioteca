@@ -175,7 +175,7 @@ V.libro = (id, tab = 'info') => {
   const w = DB.get(id);
   if (!w) return empty('Este libro ya no está', '', '<a class="btn" href="#/biblioteca">Volver a la biblioteca</a>');
   if (!tabs[tab]) tab = 'info';
-  return `<a class="small" href="#/biblioteca">← Biblioteca</a><div class="head section">${workCover(w)}<div style="min-width:0"><div class="eyebrow">Ficha del libro</div><h2>${esc(w.title)}</h2><div>${(w.authors || []).map(a => `<a href="#/autores/${encodeURIComponent(a)}">${esc(a)}</a>`).join(', ') || 'Autor desconocido'}</div>${w.saga ? `<button type="button" class="sagalink" data-act="saga" data-id="${esc(norm(w.saga))}">${esc(w.saga)}${w.sagaNumber ? ' #' + esc(w.sagaNumber) : ''}</button>` : ''}<div>${stars(w.rating)}</div><div class="chips"><span class="chip on">${statusOf(w)}</span>${isWish(w) ? '<span class="chip">En lista de deseos</span>' : ''}</div></div></div>
+  return `<a class="small" href="#/biblioteca">← Biblioteca</a><div class="head section">${workCover(w)}<div style="min-width:0"><div class="eyebrow">Ficha del libro</div><h2>${esc(w.title)}</h2><div>${(w.authors || []).map(a => `<a href="#/autores/${encodeURIComponent(a)}">${esc(a)}</a>`).join(', ') || 'Autor desconocido'}</div>${w.saga ? `<button type="button" class="sagalink" data-act="saga" data-id="${esc(norm(w.saga))}">${esc(w.saga)}${w.sagaNumber ? ' #' + esc(w.sagaNumber) : ''}</button>` : ''}<div>${stars(w.rating)}</div><div class="chips"><span class="chip on">${statusOf(w)}</span>${isWish(w) ? '<span class="chip">En lista de deseos</span>' : ''}</div>${ownButtons(w)}</div></div>
   <div class="tabs">${TABS.map(([k, t]) => `<a class="${k === tab ? 'on' : ''}" href="#/libro/${w.id}/${k}" data-replace>${t}</a>`).join('')}</div>${tabs[tab](w)}`;
 };
 
@@ -305,7 +305,7 @@ V.perfil = () => {
   <div class="stack section">
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
-  <p class="tiny muted">Mi biblioteca · versión 7.0</p>
+  <p class="tiny muted">Mi biblioteca · versión 8.0</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Mi pantalla de inicio</h3><div class="stack">${HOME.map(([k, t]) => `<label class="row"><input type="checkbox" data-home="${k}"${show.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</div></div>
   <div class="panel"><h3>Géneros, tropes y autores</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${Object.entries(TAXO).map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
@@ -314,3 +314,10 @@ V.perfil = () => {
   <div class="panel"><h3>Búsqueda con Google Books (opcional)</h3><p class="small muted">Open Library funciona sin nada. Una clave gratuita de Google Books encuentra más ediciones en español.</p><input data-key value="${esc(store.get('googleKey', ''))}" placeholder="Pega aquí tu clave" aria-label="Clave de Google Books"></div>
   </div>`;
 };
+
+/* Botones de la ficha cuando todavía no tienes el libro. */
+function ownButtons(w) {
+  const copies = DB.where('copy', 'workId', w.id);
+  if (copies.some(c => c.state !== 'Lista de deseos')) return '';
+  return `<div class="row ownbtns">${copies.length ? '' : btn('wish', '♡ Añadir a deseos', w.id, 'small')}${btn('got-it', '✓ Ya lo tengo', w.id, 'small')}</div>`;
+}

@@ -55,11 +55,11 @@ function addBook(preset = {}) {
     ['status', 'Lectura', 'select', { options: STATUS }],
     ['start', 'Empecé a leerlo (si lo sabes)', 'date'], ['finish', 'Lo terminé (si lo sabes)', 'date'],
     ['rating', 'Mi valoración', 'rate'],
-    workFields().find(f => f[0] === 'genres'),
-    workFields().find(f => f[0] === 'tags'),
     ['isSaga', '¿Es parte de una saga?', 'checkbox'],
     ['saga', 'Nombre de la saga', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Número en la saga', 'number'],
     ['sagaTotal', 'Libros en la saga (opcional)', 'number'],
+    workFields().find(f => f[0] === 'genres'),
+    workFields().find(f => f[0] === 'tags'),
     ['copyTags', 'Etiquetas de tu ejemplar (para colecciones, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }]
   ];
   const extra = editionFields().filter(f => !['title', 'format', 'translator', 'illustrator', 'narrator', 'binding'].includes(f[0]));
@@ -98,6 +98,17 @@ function addBook(preset = {}) {
   const closeOrig = m.close; m.close = () => { stop?.(); closeOrig(); };
   $$('[data-close]', m).forEach(b => b.addEventListener('click', () => stop?.()));
   linkSagaTotal(m);
+  // Al elegir una saga que ya existe, trae sus géneros y tropes (se pueden quitar).
+  const added = { genres: [], tags: [] };
+  const fillFromSaga = () => {
+    const books = el('isSaga').checked && el('saga').value ? sagaBooks(norm(el('saga').value)) : [];
+    for (const k of ['genres', 'tags']) {
+      const mine = list(el(k).value).filter(v => !added[k].includes(v));
+      added[k] = uniq(books.flatMap(w => w[k] || [])).filter(v => !mine.some(x => norm(x) === norm(v)));
+      m.querySelector(`[data-picker=${k}]`).set([...mine, ...added[k]].join(', '));
+    }
+  };
+  ['saga', 'isSaga'].forEach(n => el(n).addEventListener('change', fillFromSaga));
   const run = async () => {
     const q = $('#q', m).value.trim(); if (!q) return;
     $('#go', m).disabled = true; $('#results', m).innerHTML = ''; $('#status', m).textContent = 'Buscando…';
@@ -341,7 +352,7 @@ function showShelf(kind) {
 }
 /* Una fila de portadas centrada; la ventana mide lo justo y, si hay muchas, se desliza. */
 function shelfModal(title, items, { empty = '', footer = '', count = true } = {}) {
-  const m = modal(title, `${count ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><button type="button" class="arrow" data-slide="-1" aria-label="Anteriores">‹</button><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}<small>${esc(x.w.title)}</small></a>`).join('')}</div></div><button type="button" class="arrow" data-slide="1" aria-label="Siguientes">›</button></div>` : `<p class="muted">${empty}</p>`}${footer}`);
+  const m = modal(title, `${count ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><button type="button" class="arrow" data-slide="-1" aria-label="Anteriores">‹</button><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}<small>${esc(x.label || x.w.title)}</small></a>`).join('')}</div></div><button type="button" class="arrow" data-slide="1" aria-label="Siguientes">›</button></div>` : `<p class="muted">${empty}</p>`}${footer}`);
   $('.modal', m).classList.add('fit');
   const track = $('.track', m);
   if (track) {
@@ -358,11 +369,27 @@ function shelfModal(title, items, { empty = '', footer = '', count = true } = {}
 function showSaga(key) {
   const books = sagaBooks(key); if (!books.length) return;
   const name = books[0].saga;
-  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w) })), { count: false });
-  $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Libros en la saga" title="Libros en la saga">✎</button>');
-  $('.pencil', m).onclick = () => formModal('Libros en la saga', [['total', `¿Cuántos libros tiene «${name}»?`, 'number', { full: true }]], { total: sagaTotal(name) || '' }, v => { setSagaTotal(name, v.total); toast('Guardado'); });
+  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: w.sagaNumber ? '#' + w.sagaNumber : '' })), { count: false });
+  $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">✎</button>');
+  $('.pencil', m).onclick = () => formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { full: true, required: true }], ['total', 'Libros en la saga (opcional)', 'number', { full: true }]], { name, total: sagaTotal(name) || '' }, v => {
+    if (!v.name) { toast('Escribe el nombre de la saga.'); return false; }
+    const next = norm(v.name), other = next !== key && sagaBooks(next);
+    if (other?.length && !confirm(`Ya tienes la saga «${other[0].saga}». ¿Unir las dos?`)) return false;
+    const finalName = other?.length ? other[0].saga : v.name;
+    renameSaga(name, finalName, v.total);
+    m.close(); toast('Guardado'); setTimeout(() => showSaga(next));
+  });
 }
-const sagaBooks = key => DB.all('work').filter(w => w.saga && norm(w.saga) === key).sort((a, b) => num(a.sagaNumber) - num(b.sagaNumber));
+function renameSaga(old, name, total) {
+  const key = norm(old), next = norm(name);
+  for (const w of sagaBooks(key)) if (w.saga !== name) DB.put({ ...w, saga: name });
+  if (next !== key && DB.get(sagaId(old))) DB.remove(sagaId(old));
+  setSagaTotal(name, total);
+  for (const type of ['collection', 'goal']) for (const c of DB.all(type)) {
+    if (c.field === 'saga' && norm(c.value) === key && c.value !== name) DB.put({ ...c, value: name });
+  }
+}
+const sagaBooks = key => DB.all('work').filter(w => w.saga && norm(w.saga) === key).sort((a, b) => (num(a.sagaNumber) || 1e9) - (num(b.sagaNumber) || 1e9));
 function pickNext() {
   const works = DB.all('work').filter(w => statusOf(w) === 'Pendiente').sort((a, b) => a.title.localeCompare(b.title, 'es'));
   const chosen = new Set(nextIds());
@@ -519,4 +546,19 @@ function replaceValue(key, old, next) {
     if (from?.bio) DB.put({ ...(to || { type: 'author', name: next }), bio: [to?.bio, from.bio].filter(Boolean).join('\n') });
     if (from) DB.remove(from.id);
   }
+}
+
+/* ---------- deseos y compra desde la ficha ---------- */
+function addWish(w) {
+  const e = mainEdition(w) || DB.put({ type: 'edition', workId: w.id, format: FORMATS[0] });
+  DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: 'Lista de deseos', photos: [], tags: [] });
+  App.refresh(); toast('Añadido a tu lista de deseos');
+}
+function gotIt(w) {
+  const wish = DB.where('copy', 'workId', w.id).find(c => c.state === 'Lista de deseos');
+  formModal('Ya lo tengo', buyFields, { bought: today() }, v => {
+    const e = wish ? DB.get(wish.editionId) : mainEdition(w) || DB.put({ type: 'edition', workId: w.id, format: FORMATS[0] });
+    DB.put({ photos: [], tags: [], ...wish, ...v, type: 'copy', editionId: e.id, workId: w.id, state: 'En propiedad' });
+    toast('Añadido a tus libros');
+  });
 }
