@@ -161,7 +161,7 @@ const Sync = {
       }
       this.cfg = { ...this.cfg, since };
       this.status = 'Sincronizado a las ' + new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-      if (changed) { fillRatings(); fillDates(); }
+      if (changed) { fillRatings(); fillDates(); migrateCollab(); }
       if (changed && !document.activeElement?.matches('#view input, #view textarea, #view select')) App.refresh();
     } catch (e) {
       this.status = e.status === 400 ? 'La sesión ha caducado: desconecta y vuelve a entrar.' : 'Sin sincronizar (se reintentará). ¿Está pausado el proyecto de Supabase o no hay conexión?';

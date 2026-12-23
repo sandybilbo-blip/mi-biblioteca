@@ -10,11 +10,37 @@ const tile = (label, value) => `<div class="tile"><span>${label}</span><strong>$
 
 /* Lecturas terminadas: base de las estadísticas y objetivos */
 const finished = () => DB.all('reading').filter(r => r.status === 'Leído' && DB.get(r.workId));
-function goalProgress(g) {
+/* Fechas del reto. Los objetivos antiguos guardaban año o mes. */
+function goalRange(g) {
+  if (g.start && g.end) return [g.start, g.end];
+  const d = g.date || today().slice(0, 4);
+  return d.length === 4 ? [d + '-01-01', d + '-12-31'] : [d + '-01', d + '-' + new Date(+d.slice(0, 4), +d.slice(5, 7), 0).getDate()];
+}
+/* Devuelve cuánto va, cuánto hace falta, los libros que cuentan y las casillas. */
+function goalStatus(g) {
+  const [start, end] = goalRange(g), inPeriod = d => d && d >= start && d <= end;
+  const read = finished().filter(r => inPeriod(r.finish)).sort((a, b) => a.finish.localeCompare(b.finish));
+  if (g.type_ === 'books') {
+    const items = (g.bookIds || []).map(id => DB.get(id)).filter(Boolean).map(w => ({ w, ok: read.some(r => r.workId === w.id) }));
+    return { done: items.filter(i => i.ok).length, target: items.length, books: items, unit: 'libros' };
+  }
+  if (g.type_ === 'tags') {
+    const slots = (g.items || []).flatMap(i => Array.from({ length: g.per || 1 }, () => ({ ...i, reading: null })));
+    const fits = (r, s) => (DB.get(r.workId)[s.kind] || []).some(v => norm(v) === norm(s.value));
+    // Cada lectura llena una sola casilla; se reparten para completar las máximas posibles.
+    const place = (r, seen) => slots.some(s => {
+      if (seen.has(s) || !fits(r, s)) return false;
+      seen.add(s);
+      if (!s.reading || place(s.reading, seen)) { s.reading = r; return true; }
+      return false;
+    });
+    read.forEach(r => place(r, new Set()));
+    return { done: slots.filter(s => s.reading).length, target: slots.length, slots, unit: 'casillas' };
+  }
   const ok = id => { const w = DB.get(id); return w && (!g.field || matches(w, g.field, g.value)); };
-  const inPeriod = d => d && d.startsWith(g.date);
-  if (g.metric === 'books') return finished().filter(r => inPeriod(r.finish) && ok(r.workId)).length;
-  return pagesByDay().filter(x => inPeriod(x.date) && ok(x.workId)).reduce((a, x) => a + x.pages, 0);
+  if (g.metric === 'pages') return { done: pagesByDay().filter(x => inPeriod(x.date) && ok(x.workId)).reduce((a, x) => a + x.pages, 0), target: num(g.target), unit: 'páginas' };
+  const counted = read.filter(r => ok(r.workId));
+  return { done: counted.length, target: num(g.target), books: counted.map(r => ({ w: DB.get(r.workId), ok: true })), unit: 'libros' };
 }
 /* Páginas: las de las sesiones; si una lectura terminada no tiene sesiones, las de su edición el día que acabó. */
 function pagesByDay() {
@@ -25,11 +51,22 @@ function pagesByDay() {
   const extra = finished().filter(r => r.finish).map(r => ({ date: r.finish, workId: r.workId, pages: Math.max(0, num((DB.get(r.editionId) || r.snapshot)?.pages) - (logged[r.id] || 0)) }));
   return [...sessions.map(s => ({ date: s.date, workId: s.workId, pages: num(s.pages) })), ...extra];
 }
-const goalHTML = g => { const done = goalProgress(g), p = Math.min(100, done / (num(g.target) || 1) * 100); return `<div class="panel"><div class="between"><b>${esc(g.name)}</b><span class="row">${btn('edit-goal', '✎', g.id, 'small')}${btn('del-goal', '🗑', g.id, 'small')}</span></div><div class="bar"><i style="width:${p}%"></i></div><div class="small muted">${done} de ${g.target} ${g.metric === 'books' ? 'libros' : 'páginas'} · ${esc(g.date)}${g.field ? ' · ' + esc(g.value) : ''}${p >= 100 ? ' · ¡Conseguido! 🎉' : ''}</div></div>`; };
+const miniCover = (w, ok) => `<a class="mini${ok ? ' ok' : ''}" href="#/libro/${w.id}" title="${esc(w.title)}${ok ? ' (leído)' : ' (pendiente)'}">${workCover(w)}</a>`;
+const goalHTML = g => {
+  const s = goalStatus(g), [start, end] = goalRange(g), p = Math.min(100, s.done / (s.target || 1) * 100), complete = s.target && s.done >= s.target;
+  const detail = s.slots ? `<div class="slots">${s.slots.map(x => `<div class="slot${x.reading ? ' ok' : ''}">${x.reading ? miniCover(DB.get(x.reading.workId), true) : '<span class="hole">?</span>'}<small>${esc(x.value)}</small></div>`).join('')}</div>`
+    : s.books?.length ? `<div class="minis">${s.books.map(b => miniCover(b.w, b.ok)).join('')}</div>` : '';
+  return `<div class="panel goal"><div class="between"><b>${esc(g.name)}</b><span class="row">${btn('edit-goal', '✎', g.id, 'small')}${btn('del-goal', '🗑', g.id, 'small')}</span></div><div class="tiny muted">${fdate(start)} – ${fdate(end)}</div><div class="bar"><i style="width:${p}%"></i></div><div class="small muted">${s.done} de ${s.target} ${s.unit}${g.field ? ' · ' + esc(g.value) : ''}${complete ? ' · ¡Conseguido! 🎉' : end < today() ? ' · Plazo terminado' : ''}</div>${detail}</div>`;
+};
 
 /* ---------- Inicio ---------- */
-const HOME = [['trio', 'Última, actual y próxima'], ['reading', 'Leyendo ahora (con progreso)'], ['goals', 'Objetivos'], ['favorites', 'Favoritos'], ['recent', 'Añadidos recientemente'], ['months', 'Lecturas por meses']];
-const homeShown = () => store.get('home2', HOME.map(h => h[0]));
+const HOME = [['trio', 'Última, actual y próxima'], ['reading', 'Leyendo ahora (con progreso)'], ['goals', 'Retos'], ['favorites', 'Favoritos'], ['recent', 'Añadidos recientemente'], ['months', 'Lecturas por meses'], ['upcoming', 'Próximas novedades']];
+const homeShown = () => {
+  const saved = store.get('home2', HOME.map(h => h[0]));
+  // Quien ya había personalizado el inicio también ve la sección nueva (puede quitarla).
+  if (!store.get('seenUpcoming', false)) { store.set('seenUpcoming', true); if (!saved.includes('upcoming')) { saved.push('upcoming'); store.set('home2', saved); } }
+  return saved;
+};
 const MONTH_NAMES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const home = { year: String(new Date().getFullYear()) };
 const coverOfReading = r => { const w = DB.get(r.workId); return coverHTML(w.title, (DB.get(r.editionId) || r.snapshot)?.cover || mainEdition(w)?.cover); };
@@ -61,7 +98,8 @@ V.inicio = () => {
   const sections = {
     trio,
     reading: () => active.length ? `<div class="section"><h3>Leyendo ahora</h3></div><div class="cards">${active.map(r => { const w = DB.get(r.workId), e = DB.get(r.editionId) || r.snapshot; return `<div class="item" style="margin:0"><a href="#/libro/${w.id}" style="width:70px;flex:none;text-decoration:none">${coverOfReading(r)}</a><div class="body"><h4>${esc(w.title)}</h4><div class="small muted">${esc(e?.language || '')} ${esc(e?.publisher || '')}</div><div class="bar"><i style="width:${percent(r)}%"></i></div><div class="small muted">${progressText(r)}</div><div class="row" style="margin-top:8px">${btn('session', '＋ Sesión', w.id, 'small')}${btn('timer', '⏱ Cronómetro', w.id, 'small')}</div></div></div>`; }).join('')}</div>` : '',
-    goals: () => { const goals = DB.all('goal').filter(g => g.date.startsWith(year)); return `<div class="section between"><h3>Mis objetivos</h3>${btn('new-goal', '＋ Objetivo', '', 'small')}</div>` + (goals.length ? `<div class="cols">${goals.map(goalHTML).join('')}</div>` : empty('Sin objetivos para ' + year, 'Ponte una meta, sin presión.')); },
+    goals: () => { const goals = DB.all('goal').filter(g => goalRange(g)[1] >= today()).sort((a, b) => goalRange(a)[1].localeCompare(goalRange(b)[1])); return `<div class="section between"><h3>Mis retos</h3>${btn('new-goal', '＋ Reto', '', 'small')}</div>` + (goals.length ? `<div class="cols">${goals.map(goalHTML).join('')}</div>` : empty('Sin retos activos', 'Ponte una meta, sin presión.')); },
+    upcoming: upcomingBlock,
     favorites: () => { const l = works.filter(w => w.favorite).slice(-6).reverse(); return l.length ? `<div class="section"><h3>Favoritos ♥</h3></div>${grid(l)}` : ''; },
     recent: () => `<div class="section"><h3>Añadidos recientemente</h3></div><div class="recent">${grid(works.slice(-30).reverse())}</div>`,
     months: monthsBlock
@@ -72,6 +110,19 @@ V.inicio = () => {
 /* ---------- Biblioteca ---------- */
 const lib = { q: '', status: 'Todos', sort: 'recent', format: '', language: '', genre: '', setting: '', location: '' };
 const LIBTABS = ['Todos', 'Leyendo', 'Pendiente', 'Leído', 'En pausa', 'Abandonado', 'Favoritos', 'Deseos'];
+const haystack = w => [w.title, w.originalTitle, w.saga, ...(w.authors || []), ...(w.tags || []), ...(w.genres || []), ...(w.settings || []), ...editionsOf(w).flatMap(e => [e.title, e.isbn, e.publisher])].join(' ');
+function quickSearch() {
+  const m = modal('Buscar en mi biblioteca', '<input type="search" placeholder="Título, autor, saga, ISBN, trope…" aria-label="Buscar en mi biblioteca"><div class="covergrid found"></div>');
+  m.classList.add('top-align');
+  const q = $('input', m), box = $('.found', m);
+  q.oninput = () => {
+    const text = norm(q.value.trim());
+    const hits = text ? DB.all('work').filter(w => norm(haystack(w)).includes(text)).slice(0, 60) : [];
+    box.innerHTML = hits.map(w => `<a class="coverpick" href="#/libro/${w.id}" title="${esc(w.title + ' — ' + authorsText(w))}">${workCover(w)}<small>${esc(w.title)}</small></a>`).join('') || (text ? '<p class="muted small">No hay resultados.</p>' : '');
+  };
+  box.onclick = e => { if (e.target.closest('a')) m.close(); };
+  q.focus();
+}
 function libResults() {
   let works = DB.all('work').filter(w => {
     if (lib.status === 'Favoritos' && !w.favorite) return false;
@@ -83,8 +134,7 @@ function libResults() {
     if (lib.genre && !matches(w, 'genre', lib.genre)) return false;
     if (lib.location && !ownedCopies(w).some(c => c.location === lib.location || (c.location || '').startsWith(lib.location + ' > '))) return false;
     if (lib.q) {
-      const hay = [w.title, w.originalTitle, w.saga, ...(w.authors || []), ...(w.tags || []), ...(w.genres || []), ...(w.settings || []), ...editionsOf(w).flatMap(e => [e.title, e.isbn, e.publisher])].join(' ');
-      if (!norm(hay).includes(norm(lib.q))) return false;
+      if (!norm(haystack(w)).includes(norm(lib.q))) return false;
     }
     return true;
   });
@@ -292,7 +342,7 @@ V.estadisticas = () => {
   const rated = done.map(r => num(r.rating) || num(DB.get(r.workId).rating)).filter(Boolean);
   const avg = rated.length ? (rated.reduce((a, b) => a + b) / rated.length).toFixed(1).replace('.', ',') : '—';
   const s = streaks(), top = [...works].sort((a, b) => num(b.rating) - num(a.rating))[0];
-  const goals = DB.all('goal').filter(g => g.date.startsWith(y));
+  const goals = DB.all('goal').filter(g => { const [a, b] = goalRange(g); return a.slice(0, 4) <= y && b.slice(0, 4) >= y; });
   barSets = [];
   const byMonth = MONTHS.map((_, i) => done.filter(r => +r.finish.slice(5, 7) === i + 1).map(r => DB.get(r.workId)));
   const pageMonths = MONTHS.map((_, i) => pages.filter(p => +p.date.slice(5, 7) === i + 1));
@@ -308,7 +358,7 @@ V.estadisticas = () => {
   <div class="panel"><h4>Ambientaciones más leídas</h4>${hbars(count(works, 'settings'))}</div>
   <div class="panel"><h4>Autores más leídos</h4>${hbars(count(works, 'authors'))}</div>
   <div class="panel"><h4>Huellas emocionales</h4>${hbars(count(uniq(done.map(r => r.workId)).map(id => DB.get(id)), 'emotions'))}</div></div>
-  <div class="between section"><h3>Objetivos y retos</h3>${btn('new-goal', '＋ Objetivo', '', 'primary')}</div><div class="cols">${goals.map(goalHTML).join('')}</div>${goals.length ? '' : empty('Sin objetivos en ' + y, '')}`;
+  <div class="between section"><h3>Retos</h3>${btn('new-goal', '＋ Reto', '', 'primary')}</div><div class="cols">${goals.map(goalHTML).join('')}</div>${goals.length ? '' : empty('Sin retos en ' + y, '')}`;
 };
 
 /* ---------- Perfil ---------- */
@@ -328,7 +378,7 @@ V.perfil = () => {
   <div class="stack section">
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
-  <p class="tiny muted">Mi biblioteca · versión 9.0</p>
+  <p class="tiny muted">Mi biblioteca · versión 10.0</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Mi pantalla de inicio</h3><div class="stack">${HOME.map(([k, t]) => `<label class="row"><input type="checkbox" data-home="${k}"${show.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</div></div>
   <div class="panel"><h3>Géneros, tropes, ambientación y autores</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${Object.entries(TAXO).map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
@@ -346,19 +396,43 @@ function ownButtons(w) {
 }
 
 /* ---------- colaboraciones ---------- */
-const lateBadge = w => collabLate(w) ? '<span class="late">⏳ +2 meses</span>' : '';
-const collabChecks = w => `<div class="row">${[['collabIg', 'Instagram'], ['collabBlog', 'Blog']].map(([k, t]) => `<label class="row collabcheck"><input type="checkbox" data-check="${k}" data-id="${w.id}"${w[k] ? ' checked' : ''}> ${t}</label>`).join('')}</div>`;
-function collabRow(w) {
-  return `<div class="panel collab"><a href="#/libro/${w.id}" class="collabcover">${workCover(w)}</a><div style="min-width:0"><a href="#/libro/${w.id}"><b>${esc(w.title)}</b></a><div class="small muted">${[w.collabFrom && esc(w.collabFrom), w.collabDate && 'Recibido el ' + fdate(w.collabDate)].filter(Boolean).join(' · ')}</div><div class="chips"><span class="chip on">${collabState(w)}</span>${lateBadge(w)}</div><div class="tiny muted">Reseña publicada en:</div>${collabChecks(w)}</div></div>`;
+const lateBadge = c => collabLate(c) ? '<span class="late">⏳ +2 meses</span>' : '';
+const collabChecks = c => `<div class="row">${[['collabIg', 'Instagram'], ['collabBlog', 'Blog']].map(([k, t]) => `<label class="row collabcheck"><input type="checkbox" data-check="${k}" data-id="${c.id}"${c[k] ? ' checked' : ''}> ${t}</label>`).join('')}</div>`;
+const collabEdition = c => { const e = DB.get(c.editionId); return e ? [e.language, e.publisher || e.format].filter(Boolean).join(' · ') : ''; };
+const collabMeta = c => [c.collabFrom && esc(c.collabFrom), esc(collabEdition(c)), c.bought && 'Recibido el ' + fdate(c.bought)].filter(Boolean).join(' · ');
+function collabRow(c) {
+  const w = DB.get(c.workId), e = DB.get(c.editionId);
+  return `<div class="panel collab"><a href="#/libro/${w.id}" class="collabcover">${coverHTML(w.title, e?.cover || mainEdition(w)?.cover)}</a><div style="min-width:0"><a href="#/libro/${w.id}"><b>${esc(w.title)}</b></a><div class="small muted">${collabMeta(c)}</div><div class="chips"><span class="chip on">${collabState(c)}</span>${lateBadge(c)}</div><div class="tiny muted">Reseña publicada en:</div>${collabChecks(c)}</div></div>`;
 }
+const collabCopies = () => DB.all('copy').filter(c => c.collab && DB.get(c.workId));
 V.colaboraciones = () => {
-  const all = DB.all('work').filter(w => w.collab).sort((a, b) => (a.collabDate || '9999').localeCompare(b.collabDate || '9999'));
-  const open = all.filter(w => collabState(w) !== 'Completada').sort((a, b) => collabLate(b) - collabLate(a));
-  const done = all.filter(w => collabState(w) === 'Completada').reverse();
-  return `<a class="small" href="#/biblioteca">← Biblioteca</a><h2 class="section">Colaboraciones</h2>${all.length ? `<h3>Pendientes (${open.length})</h3><div class="collabs">${open.map(collabRow).join('') || '<p class="muted small">No tienes nada pendiente. 🎉</p>'}</div><h3 class="section">Completadas (${done.length})</h3><div class="collabs">${done.map(collabRow).join('')}</div>` : '<p class="muted small">Marca «Es una colaboración» al añadir un libro, o en «Editar ficha», y aparecerá aquí.</p>'}`;
+  const all = collabCopies().sort((a, b) => (a.bought || '9999').localeCompare(b.bought || '9999'));
+  const open = all.filter(c => collabState(c) !== 'Completada').sort((a, b) => collabLate(b) - collabLate(a));
+  const done = all.filter(c => collabState(c) === 'Completada').reverse();
+  return `<a class="small" href="#/biblioteca">← Biblioteca</a><h2 class="section">Colaboraciones</h2>${all.length ? `<h3>Pendientes (${open.length})</h3><div class="collabs">${open.map(collabRow).join('') || '<p class="muted small">No tienes nada pendiente. 🎉</p>'}</div><h3 class="section">Completadas (${done.length})</h3><div class="collabs">${done.map(collabRow).join('')}</div>` : '<p class="muted small">Marca «Es una colaboración» al añadir un libro o una edición, o al editar un ejemplar, y aparecerá aquí.</p>'}`;
 };
-/* Resumen en la ficha del libro. */
+/* Resumen en la ficha del libro: una caja por ejemplar recibido. */
 function collabPanel(w) {
-  if (!w.collab) return '';
-  return `<div class="panel collabbox"><div class="between"><b>🤝 Colaboración</b><span class="chips"><span class="chip on">${collabState(w)}</span>${lateBadge(w)}</span></div><div class="small muted">${[w.collabFrom && esc(w.collabFrom), w.collabDate && 'Recibido el ' + fdate(w.collabDate)].filter(Boolean).join(' · ')}</div>${w.collabNotes ? `<div class="small">${esc(w.collabNotes)}</div>` : ''}<div class="tiny muted">Reseña publicada en:</div>${collabChecks(w)}</div>`;
+  return DB.where('copy', 'workId', w.id).filter(c => c.collab).map(c => `<div class="panel collabbox"><div class="between"><b>🤝 Colaboración</b><span class="chips"><span class="chip on">${collabState(c)}</span>${lateBadge(c)}</span></div><div class="small muted">${collabMeta(c)}</div>${c.collabNotes ? `<div class="small">${esc(c.collabNotes)}</div>` : ''}<div class="tiny muted">Reseña publicada en:</div>${collabChecks(c)}</div>`).join('');
 }
+
+/* ---------- próximas novedades ---------- */
+function upcomingList() {
+  const now = today(), year = now.slice(0, 4);
+  return DB.all('work').filter(w => !isOut(w)).map(w => {
+    const editions = editionsOf(w);
+    const date = editions.map(e => e.published).filter(d => d && d > now).sort()[0];
+    const only = editions.map(e => String(e.year || '')).filter(y => y >= year).sort()[0];
+    return date ? { w, sort: date, label: fdate(date) } : only ? { w, sort: only + '-99', label: only } : { w, sort: 'z', label: 'Sin fecha' };
+  }).sort((a, b) => a.sort.localeCompare(b.sort) || a.w.title.localeCompare(b.w.title, 'es'));
+}
+const upcomingCard = x => `<a class="book" href="#/libro/${x.w.id}">${workCover(x.w)}<h4>${esc(x.w.title)}</h4><div class="small muted">${x.label}</div></a>`;
+function upcomingBlock() {
+  const all = upcomingList(); if (!all.length) return '';
+  const dated = all.filter(x => x.sort !== 'z');
+  return `<div class="section between"><h3>Próximas novedades</h3><a class="small" href="#/novedades">Ver más</a></div>${dated.length ? `<div class="recent"><div class="grid">${dated.slice(0, 30).map(upcomingCard).join('')}</div></div>` : '<p class="muted small">Ninguna con fecha anunciada.</p>'}`;
+}
+V.novedades = () => {
+  const all = upcomingList();
+  return `<a class="small" href="#/inicio">← Inicio</a><h2 class="section">Próximas novedades</h2>${all.length ? `<div class="recent full"><div class="grid">${all.map(upcomingCard).join('')}</div></div>` : '<p class="muted small">No tienes libros pendientes de publicación.</p>'}`;
+};

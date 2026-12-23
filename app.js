@@ -6,7 +6,7 @@ const App = {
     let [page, a, b] = this.route(); if (!V[page]) page = 'inicio';
     const y = scrollY;
     $('#view').innerHTML = V[page](a, b);
-    const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', colaboraciones: 'biblioteca' }[page] || page;
+    const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
     fitRecent(); scrollTo(0, y); Timer.draw();
   }
@@ -14,9 +14,10 @@ const App = {
 
 /* «Añadidos recientemente»: una sola fila con los libros que quepan. */
 function fitRecent() {
-  const g = document.querySelector('.recent .grid'); if (!g) return;
-  const columns = getComputedStyle(g).gridTemplateColumns.split(' ').length;
-  [...g.children].forEach((c, i) => c.hidden = i >= columns);
+  document.querySelectorAll('.recent:not(.full) .grid').forEach(g => {
+    const columns = getComputedStyle(g).gridTemplateColumns.split(' ').length;
+    [...g.children].forEach((c, i) => c.hidden = i >= columns);
+  });
 }
 addEventListener('resize', fitRecent);
 
@@ -58,6 +59,7 @@ const ACTIONS = {
   shelf: kind => showShelf(kind),
   saga: key => showSaga(key),
   bar: i => showBar(+i),
+  search: () => quickSearch(),
   wish: id => addWish(DB.get(id)),
   'got-it': id => gotIt(DB.get(id)),
   manage: key => manageList(key),
@@ -110,7 +112,7 @@ function bind() {
     if (d.home) { store.set('home2', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
     if ('import' in d && t.files[0]) {
-      try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); App.refresh(); }
+      try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); migrateCollab(); App.refresh(); }
       catch (err) { alert('No se ha podido importar: ' + err.message); }
     }
   });
@@ -141,7 +143,7 @@ function bind() {
   catch { $('#view').innerHTML = '<div class="empty"><b>No se puede abrir el almacenamiento</b>Comprueba que no estés en una ventana privada.</div>'; return; }
   DB.onChange = () => Sync.schedule();
   document.documentElement.style.setProperty('--cover', store.get('size', 150) + 'px');
-  fillRatings(); fillDates(); bind(); App.refresh(); Sync.run();
+  fillRatings(); fillDates(); migrateCollab(); bind(); App.refresh(); Sync.run();
   setInterval(() => Timer.draw(), 1000);
   setInterval(() => { if (!document.hidden) Sync.run(); }, 60000);
   navigator.storage?.persist?.();

@@ -16,23 +16,40 @@ const editionFields = () => [
 ];
 const collabFields = () => [
   ['collab', '🤝 Es una colaboración', 'checkbox'],
-  ['collabFrom', 'Editorial o autor/a', 'picker', { single: true, suggest: [...allOf('work', 'collabFrom'), ...allOf('edition', 'publisher'), ...allOf('work', 'authors')] }],
-  ['collabDate', 'Fecha de recepción', 'date'],
+  ['collabFrom', 'Editorial o autor/a', 'picker', { single: true, suggest: [...allOf('copy', 'collabFrom'), ...allOf('edition', 'publisher'), ...allOf('work', 'authors')] }],
   ['collabIg', 'Reseña publicada en Instagram', 'checkbox'], ['collabBlog', 'Reseña publicada en el Blog', 'checkbox'],
   ['collabNotes', 'Notas de la colaboración', 'textarea', { rows: 2 }]
 ];
-const collabValues = v => Object.fromEntries(collabFields().map(([k]) => [k, v[k]]));
-const toggleCollab = m => collabFields().slice(1).forEach(([k]) => m.querySelector(`[name="${k}"]`).closest('label, .field').hidden = !m.querySelector('[name=collab]').checked);
+const collabValues = v => v.collab ? Object.fromEntries(collabFields().map(([k]) => [k, v[k]])) : { collab: false };
+/* Muestra los campos de colaboración solo si el ejemplar lo es (y, al añadir, si vas a tenerlo). */
+function toggleCollab(m) {
+  const own = m.querySelector('[name=own]'), has = !own || own.value === 'En propiedad' || own.value === 'Prestado';
+  const on = m.querySelector('[name=collab]').checked;
+  collabFields().forEach(([k], i) => m.querySelector(`[name="${k}"]`).closest('label, .field').hidden = !has || (i > 0 && !on));
+}
 /* Con una de las dos reseñas publicada, la colaboración está completada. */
-function collabState(w) {
-  if (w.collabIg || w.collabBlog) return 'Completada';
-  const read = readingsOf(w).map(r => r.status);
+function collabState(c) {
+  if (c.collabIg || c.collabBlog) return 'Completada';
+  const read = DB.where('reading', 'workId', c.workId).map(r => r.status);
   return read.includes('Leído') ? 'Falta reseña' : read.includes('Leyendo') ? 'Leyendo' : 'Por leer';
 }
-function collabLate(w) {
-  if (collabState(w) === 'Completada' || !w.collabDate) return false;
+function collabLate(c) {
+  if (collabState(c) === 'Completada' || !c.bought) return false;
   const d = new Date(today() + 'T12:00:00'); d.setMonth(d.getMonth() - 2);
-  return w.collabDate <= d.toISOString().slice(0, 10);
+  return c.bought <= d.toISOString().slice(0, 10);
+}
+/* Las colaboraciones marcadas antes en el libro pasan a uno de sus ejemplares. */
+function migrateCollab() {
+  for (const w of DB.all('work').filter(w => w.collab)) {
+    const copies = DB.where('copy', 'workId', w.id).filter(c => c.state !== 'Lista de deseos');
+    let c = copies.find(c => c.editionId === mainEdition(w)?.id) || copies[0];
+    if (!c) {
+      const e = mainEdition(w) || DB.put({ id: 'collab-ed-' + w.id, type: 'edition', workId: w.id, format: FORMATS[0] });
+      c = { id: 'collab-' + w.id, type: 'copy', workId: w.id, editionId: e.id, state: 'En propiedad', photos: [], tags: [] };
+    }
+    DB.put({ ...c, collab: true, collabFrom: w.collabFrom || '', collabIg: !!w.collabIg, collabBlog: !!w.collabBlog, collabNotes: w.collabNotes || '', bought: c.bought || w.collabDate || '' });
+    DB.put({ ...w, collab: false });
+  }
 }
 const workFields = () => [
   ['title', 'Título', 'text', { required: true, full: true }],
@@ -96,9 +113,8 @@ function addBook(preset = {}) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
       if (same && confirm(`Ya tienes «${same.title}». ¿Añadirlo como otra edición del mismo libro?\n\nAceptar: otra edición. Cancelar: libro aparte.`)) v.existing = same.id;
     }
-    const { work, edition } = createBook({ ...v, ...bought(v), binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
+    const { work, edition } = createBook({ extra: v.own === 'En propiedad' || v.own === 'Prestado' ? collabValues(v) : {}, ...v, ...bought(v), binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
     let reading; if (v.status !== 'Pendiente') reading = DB.put({ type: 'reading', workId: work.id, editionId: edition.id, snapshot: snapshot(edition), status: v.status, start: v.start || (v.status === 'Leyendo' ? today() : ''), finish: v.status === 'Leído' ? v.finish : '', unit: unitFor(edition), current: 0, rating: v.status === 'Leído' ? v.rating : 0, review: '' });
-    if (v.collab) DB.put({ ...DB.get(work.id), ...collabValues(v) });
     if (v.isSaga && v.sagaTotal) setSagaTotal(work.saga || v.saga, v.sagaTotal);
     stop?.(); toast('Libro guardado');
     location.hash = `#/libro/${work.id}`;
@@ -171,7 +187,6 @@ function editWork(w) {
   const e = mainEdition(w), fields = workFields();
   fields.splice(fields.findIndex(x => x[0] === 'sagaNumber') + 1, 0, ['sagaTotal', 'Libros en la saga (opcional)', 'number']);
   if (e) fields.splice(3, 0, ['published', 'Fecha de publicación (edición de portada)', 'date']);
-  fields.push(...collabFields());
   const form = formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', '), settings: (w.settings || []).join(', ') }, v => {
     const { published: date, sagaTotal: total, ...rest } = v;
     setSagaTotal(v.saga, total);
@@ -179,7 +194,6 @@ function editWork(w) {
     if (e && date !== (e.published || '')) DB.put({ ...e, published: date, year: date ? date.slice(0, 4) : e.year });
   });
   linkSagaTotal(form);
-  form.querySelector('[name=collab]').addEventListener('change', () => toggleCollab(form)); toggleCollab(form);
 }
 /* Al cambiar de saga, muestra el total de la saga elegida. */
 function linkSagaTotal(m) {
@@ -194,15 +208,17 @@ function deleteWork(w) {
 }
 function editEdition(w, e) {
   const own = ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Lista de deseos', ['', 'No registrar ejemplar']] }];
-  const m = formModal(e ? 'Editar edición' : 'Añadir edición', [...(e ? [] : [own, ...buyFields]), ...editionFields()], e || { own: 'En propiedad' }, v => {
+  const m = formModal(e ? 'Editar edición' : 'Añadir edición', [...(e ? [] : [own, ...buyFields, ...collabFields()]), ...editionFields()], e || { own: 'En propiedad' }, v => {
     if (e) DB.put({ ...e, ...v });
-    else createBook({ ...v, ...bought(v), editionTitle: v.title, workId: w.id });
+    else createBook({ extra: v.own === 'En propiedad' ? collabValues(v) : {}, ...v, ...bought(v), editionTitle: v.title, workId: w.id });
   });
   coverUpload(m);
   if (e) return;
   const sel = m.querySelector('[name=own]');
   const toggle = () => buyFields.forEach(([k]) => m.querySelector(`[name="${k}"]`).closest('label').hidden = sel.value !== 'En propiedad');
   sel.addEventListener('change', toggle); toggle();
+  const collab = () => toggleCollab(m);
+  [sel, m.querySelector('[name=collab]')].forEach(x => x.addEventListener('change', collab)); collab();
 }
 function deleteEdition(e) {
   confirmDo('¿Eliminar esta edición y sus ejemplares?\n\nTus lecturas hechas con ella se conservan en el historial.', () => {
@@ -242,15 +258,18 @@ function editCopy(e, c) {
     ['location', 'Ubicación (Sala > Mueble > Balda)', 'text', { suggest: ubicaciones().map(l => l.path), placeholder: 'Salón > Estantería grande > Balda 3' }],
     ['position', 'Posición / detalle'], ['condition', 'Conservación', 'select', { options: [['', 'Sin indicar'], 'Como nuevo', 'Muy bueno', 'Bueno', 'Usado', 'Deteriorado'] }],
     ['bought', 'Fecha de adquisición', 'date'], ['price', 'Precio (€)', 'number'], ['shop', 'Lugar de compra'],
+    ...collabFields(),
     ['loanTo', 'Prestado a'], ['loanDate', 'Fecha del préstamo', 'date'], ['loanDue', 'Devolución prevista', 'date'], ['loanBack', 'Devuelto el', 'date'],
     ['tags', 'Etiquetas (para colecciones, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }],
     ['notes', 'Notas del ejemplar', 'textarea']
   ].filter(x => !x[0].startsWith('loan') || c?.loanTo), c ? { ...c, tags: (c.tags || []).join(', ') } : { state: 'En propiedad' }, v => {
     v.tags = list(v.tags);
+    Object.assign(v, collabValues(v));
     v.location = v.location.split('>').map(x => x.trim()).filter(Boolean).join(' > ');
     if (v.location && !ubicaciones().some(l => l.path === v.location)) DB.put({ type: 'location', path: v.location });
     DB.put({ ...c, ...v, type: 'copy', editionId: e.id, workId: e.workId, photos });
   });
+  m.querySelector('[name=collab]').addEventListener('change', () => toggleCollab(m)); toggleCollab(m);
   const box = document.createElement('div');
   box.innerHTML = `<label class="small muted">Fotos de tu ejemplar (dedicatorias, anotaciones…)<input type="file" accept="image/*" multiple></label><div class="thumbs" style="margin-top:8px"></div>`;
   $('.actions', m).before(box);
@@ -524,17 +543,51 @@ function pickBooks(col) {
   $('[data-save]', m).onclick = () => { DB.put({ ...col, copyIds: [...chosen] }); m.close(); App.refresh(); };
   draw('');
 }
+const CHALLENGE_KINDS = [['genres', 'Género'], ['tags', 'Trope'], ['settings', 'Ambientación']];
 function editGoal(g) {
-  formModal(g ? 'Editar objetivo' : 'Nuevo objetivo', [
-    ['name', 'Nombre (ej. Mi año de fantasía)', 'text', { required: true, full: true }],
-    ['metric', 'Contar', 'select', { options: [['books', 'Libros leídos'], ['pages', 'Páginas leídas']] }], ['target', 'Meta', 'number', { required: true }],
-    ['period', 'Periodo', 'select', { options: [['year', 'Año'], ['month', 'Mes']] }], ['date', 'Año (2027) o mes (2027-01)', 'text', { required: true }],
-    ['field', 'Reto: solo libros de… (opcional)', 'select', { options: [['', 'Todos'], ['genre', 'Un género'], ['author', 'Un autor/a'], ['saga', 'Una saga'], ['tag', 'Un trope'], ['setting', 'Una ambientación']] }],
-    ['value', 'Cuál', 'text', { suggest: [...allOf('work', 'genres'), ...allOf('work', 'authors'), ...DB.all('work').map(w => w.saga)] }]
-  ], g || { metric: 'books', period: 'year', date: String(new Date().getFullYear()) }, v => {
-    if (!(v.period === 'year' ? /^\d{4}$/ : /^\d{4}-(0[1-9]|1[0-2])$/).test(v.date)) { toast(v.period === 'year' ? 'Escribe el año, por ejemplo 2027.' : 'Escribe el mes así: 2027-01.'); return false; }
-    DB.put({ ...g, ...v, type: 'goal' });
+  const type = g?.type_ || 'count', [start, end] = g ? goalRange(g) : [today().slice(0, 4) + '-01-01', today().slice(0, 4) + '-12-31'];
+  const chosen = new Set(g?.bookIds || []);
+  const itemsOf = k => (g?.items || []).filter(i => i.kind === k).map(i => i.value).join(', ');
+  const fields = [
+    ['name', 'Nombre del reto', 'text', { required: true, full: true }],
+    ['type_', 'Tipo de reto', 'select', { full: true, options: [['count', 'Cantidad de libros o páginas'], ['books', 'Libros elegidos'], ['tags', 'Géneros, tropes o ambientación']] }],
+    ['start', 'Empieza', 'date', { required: true }], ['end', 'Termina', 'date', { required: true }],
+    ['metric', 'Contar', 'select', { options: [['books', 'Libros leídos'], ['pages', 'Páginas leídas']] }], ['target', 'Meta', 'number'],
+    ['field', 'Solo libros de… (opcional)', 'select', { options: [['', 'Todos'], ['genre', 'Un género'], ['author', 'Un autor/a'], ['saga', 'Una saga'], ['tag', 'Un trope'], ['setting', 'Una ambientación']] }],
+    ['value', 'Cuál', 'text', { suggest: [...allOf('work', 'genres'), ...allOf('work', 'tags'), ...allOf('work', 'settings'), ...allOf('work', 'authors'), ...allOf('work', 'saga')] }],
+    ...CHALLENGE_KINDS.map(([k, t]) => ['g_' + k, k === 'settings' ? 'Ambientaciones' : t + 's', 'picker', { suggest: allOf('work', k) }]),
+    ['per', 'Libros por cada casilla', 'number']
+  ];
+  const values = { metric: 'books', per: 1, ...g, type_: type, start, end, g_genres: itemsOf('genres'), g_tags: itemsOf('tags'), g_settings: itemsOf('settings') };
+  const m = formModal(g ? 'Editar reto' : 'Nuevo reto', fields, values, v => {
+    if (!v.start || !v.end || v.end < v.start) { toast('Revisa las fechas de inicio y fin.'); return false; }
+    const items = CHALLENGE_KINDS.flatMap(([k]) => list(v['g_' + k]).map(value => ({ kind: k, value })));
+    if (v.type_ === 'count' && !num(v.target)) { toast('Indica la meta.'); return false; }
+    if (v.type_ === 'books' && !chosen.size) { toast('Elige al menos un libro.'); return false; }
+    if (v.type_ === 'tags' && !items.length) { toast('Elige al menos un género, trope o ambientación.'); return false; }
+    DB.put({ ...g, type: 'goal', name: v.name, type_: v.type_, start: v.start, end: v.end, metric: v.metric, target: v.target, field: v.type_ === 'count' ? v.field : '', value: v.value, per: Math.max(1, Math.round(num(v.per)) || 1), items, bookIds: [...chosen] });
   });
+  const box = document.createElement('div');
+  box.innerHTML = '<input type="text" placeholder="Buscar libro…" aria-label="Buscar libro"><div class="small muted picked-n"></div><div class="covergrid"></div>';
+  $('.actions', m).before(box);
+  const q = $('input', box), grid = $('.covergrid', box);
+  const draw = () => {
+    const works = DB.all('work').filter(w => norm(w.title + ' ' + authorsText(w) + ' ' + (w.saga || '')).includes(norm(q.value))).sort((a, b) => chosen.has(b.id) - chosen.has(a.id) || a.title.localeCompare(b.title, 'es'));
+    grid.innerHTML = works.map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small></label>`).join('');
+    $('.picked-n', box).textContent = `${chosen.size} elegidos`;
+  };
+  q.addEventListener('input', draw);
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+  grid.addEventListener('change', e => { e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value); $('.picked-n', box).textContent = `${chosen.size} elegidos`; });
+  draw();
+  const el = n => m.querySelector(`[name="${n}"]`), wrap = n => el(n).closest('label, .field');
+  const toggle = () => {
+    const t = el('type_').value;
+    ['metric', 'target', 'field', 'value'].forEach(n => wrap(n).hidden = t !== 'count');
+    ['g_genres', 'g_tags', 'g_settings', 'per'].forEach(n => wrap(n).hidden = t !== 'tags');
+    box.hidden = t !== 'books';
+  };
+  el('type_').addEventListener('change', toggle); toggle();
 }
 
 /* ---------- renombrar, unir y borrar géneros, tropes y autores ---------- */
@@ -569,6 +622,7 @@ function manageList(key) {
   draw();
 }
 function moveValue(from, to, value) {
+  renameChallengeItem(from, value, to, value);
   for (const w of DB.all('work')) {
     if (!(w[from] || []).includes(value)) continue;
     const dest = w[to] || [];
@@ -578,11 +632,18 @@ function moveValue(from, to, value) {
     if (c.field === TAXO[from][1] && !(type === 'collection' && from === 'tags') && norm(c.value) === norm(value)) DB.put({ ...c, field: type === 'collection' && to === 'tags' ? c.field : TAXO[to][1] });
   }
 }
+function renameChallengeItem(key, old, to, next) {
+  for (const g of DB.all('goal')) {
+    if (!(g.items || []).some(i => i.kind === key && norm(i.value) === norm(old))) continue;
+    DB.put({ ...g, items: g.items.map(i => i.kind === key && norm(i.value) === norm(old) ? { kind: to, value: next } : i) });
+  }
+}
 function replaceValue(key, old, next) {
   for (const w of DB.all('work')) {
     if ((w[key] || []).includes(old)) DB.put({ ...w, [key]: uniq(w[key].map(v => v === old ? next : v)) });
   }
   if (!next) return;
+  renameChallengeItem(key, old, key, next);
   // Colecciones y objetivos que usaban el nombre antiguo.
   for (const type of ['collection', 'goal']) for (const c of DB.all(type)) {
     if (c.field === TAXO[key][1] && !(type === 'collection' && key === 'tags') && norm(c.value) === norm(old)) DB.put({ ...c, value: next });

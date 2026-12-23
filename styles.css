@@ -238,3 +238,19 @@ button.hbar{width:100%;text-align:left}.hbar .bar{display:block}button.hbar:hove
 .collabcheck{flex-wrap:nowrap;margin:0;font-size:14px}.collab .chips{margin:6px 0}.collabbox{margin-top:14px}
 .late{background:#fdecc8;color:#8a4b00;border-radius:99px;padding:4px 10px;font-size:13px;font-weight:700}
 .chart>button{font-size:11px;color:var(--muted)}
+
+.headbtns{display:flex;gap:8px;align-items:center;flex:none}
+.back.top-align{align-items:flex-start}.found{max-height:65vh}a.coverpick{text-decoration:none;color:inherit}
+.collabbox{margin-bottom:18px}
+.minis{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.mini{width:48px;position:relative}.mini .cover{width:100%;font-size:7px;padding:2px}
+.mini:not(.ok) .cover{opacity:.4;filter:grayscale(.6)}
+.mini.ok::after{content:'✓';position:absolute;right:-4px;bottom:-4px;width:17px;height:17px;border-radius:50%;background:#2f9e76;color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+.slots{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}.slot{width:66px;text-align:center}.slot .mini{display:block;width:48px;margin:0 auto}
+.slot .hole{display:grid;place-items:center;width:48px;aspect-ratio:2/3;margin:0 auto;border:2px dashed #c9b6dc;border-radius:8px;color:#b39fc9;font-size:20px}
+.slot small{display:block;font-size:11px;line-height:1.2;margin-top:4px;overflow-wrap:anywhere}
+@media(max-width:600px){
+.sagas{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 8px}
+.saga .stackc{width:100%;padding-right:12px}.saga .cover{font-size:9px;padding:3px}
+.saga .stackc>.state{left:3px;bottom:4px;font-size:11px;gap:3px;padding:2px 6px 2px 2px}.saga .state i{width:16px;height:16px;font-size:9px}
+.sname{font-size:12px;line-height:1.25}
+.headbtns .btn{padding-left:11px;padding-right:11px}.top{gap:8px}}
