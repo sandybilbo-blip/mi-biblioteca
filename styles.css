@@ -90,7 +90,7 @@ input[type=range]{padding:0;border:0;accent-color:var(--purple)}
 .bar{height:8px;background:#eee8f3;border-radius:9px;overflow:hidden;margin:7px 0}
 .bar i{display:block;height:100%;background:linear-gradient(90deg,#a68bc9,#d99bbb);border-radius:9px}
 .chart{display:flex;align-items:flex-end;gap:6px;height:150px}
-.chart>div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:11px;color:var(--muted);min-width:0}
+.chart>div,.chart>button{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:11px;color:var(--muted);min-width:0}
 .chart i{width:100%;max-width:34px;background:linear-gradient(#b197d3,#e3a9c4);border-radius:6px 6px 2px 2px}
 .hbar{display:grid;grid-template-columns:minmax(70px,140px) 1fr 40px;gap:9px;align-items:center;font-size:13px}
 .hbar .bar{margin:4px 0}
@@ -229,3 +229,12 @@ video{width:100%;border-radius:14px;background:#000;max-height:55vh}
 .pencil{border:0;background:transparent;color:var(--purple);font-size:17px;padding:2px 6px;cursor:pointer;vertical-align:middle}
 .sagalink{display:block;margin-top:2px;padding:0;border:0;background:none;color:var(--purple);text-decoration:underline;text-align:left;font-size:14px;cursor:pointer}
 .ownbtns{margin-top:8px}
+
+.minifilter{width:auto;font-size:13px;padding:5px 8px}
+button.hbar,.chart button{border:0;background:transparent;padding:0;color:inherit;font:inherit;cursor:pointer}
+button.hbar{width:100%;text-align:left}.hbar .bar{display:block}button.hbar:hover .bar,.chart button:hover i{filter:brightness(.88)}
+.collabs{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));margin-top:10px}
+.collab{display:flex;gap:12px}.collabcover{width:72px;flex:none}.collabcover .cover{width:100%;font-size:9px;padding:4px}
+.collabcheck{flex-wrap:nowrap;margin:0;font-size:14px}.collab .chips{margin:6px 0}.collabbox{margin-top:14px}
+.late{background:#fdecc8;color:#8a4b00;border-radius:99px;padding:4px 10px;font-size:13px;font-weight:700}
+.chart>button{font-size:11px;color:var(--muted)}

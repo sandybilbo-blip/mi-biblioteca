@@ -7,19 +7,40 @@ const bought = v => Object.fromEntries(buyFields.map(([k]) => [k, v.own === 'En 
 const editionFields = () => [
   ['title', 'Título de esta edición (si cambia)', 'text', { full: true }],
   ['format', 'Formato', 'select', { options: FORMATS }],
-  ['language', 'Idioma', 'text', { suggest: ['Español', 'Inglés', 'Euskera', 'Catalán', 'Gallego', 'Francés', ...allOf('edition', 'language')] }],
-  ['publisher', 'Editorial', 'text', { suggest: allOf('edition', 'publisher') }],
+  ['language', 'Idioma', 'picker', { single: true, suggest: ['Español', 'Inglés', 'Euskera', 'Catalán', 'Gallego', 'Francés', ...allOf('edition', 'language')] }],
+  ['publisher', 'Editorial', 'picker', { single: true, suggest: allOf('edition', 'publisher') }],
   ['published', 'Fecha de publicación', 'date'], ['year', 'Año (si no sabes el día)', 'number'], ['pages', 'Páginas', 'number'], ['minutes', 'Duración en minutos (audiolibro)', 'number'],
   ['isbn', 'ISBN'], ['binding', 'Encuadernación / plataforma', 'text', { suggest: ['Tapa dura', 'Tapa blanda', 'Bolsillo', 'Kindle', 'Kobo', 'Audible', 'Storytel'] }],
   ['translator', 'Traducción'], ['illustrator', 'Ilustración'], ['narrator', 'Narración (audiolibro)'],
   ['cover', 'Dirección (URL) de la portada', 'text', { full: true }]
 ];
+const collabFields = () => [
+  ['collab', '🤝 Es una colaboración', 'checkbox'],
+  ['collabFrom', 'Editorial o autor/a', 'picker', { single: true, suggest: [...allOf('work', 'collabFrom'), ...allOf('edition', 'publisher'), ...allOf('work', 'authors')] }],
+  ['collabDate', 'Fecha de recepción', 'date'],
+  ['collabIg', 'Reseña publicada en Instagram', 'checkbox'], ['collabBlog', 'Reseña publicada en el Blog', 'checkbox'],
+  ['collabNotes', 'Notas de la colaboración', 'textarea', { rows: 2 }]
+];
+const collabValues = v => Object.fromEntries(collabFields().map(([k]) => [k, v[k]]));
+const toggleCollab = m => collabFields().slice(1).forEach(([k]) => m.querySelector(`[name="${k}"]`).closest('label, .field').hidden = !m.querySelector('[name=collab]').checked);
+/* Con una de las dos reseñas publicada, la colaboración está completada. */
+function collabState(w) {
+  if (w.collabIg || w.collabBlog) return 'Completada';
+  const read = readingsOf(w).map(r => r.status);
+  return read.includes('Leído') ? 'Falta reseña' : read.includes('Leyendo') ? 'Leyendo' : 'Por leer';
+}
+function collabLate(w) {
+  if (collabState(w) === 'Completada' || !w.collabDate) return false;
+  const d = new Date(today() + 'T12:00:00'); d.setMonth(d.getMonth() - 2);
+  return w.collabDate <= d.toISOString().slice(0, 10);
+}
 const workFields = () => [
   ['title', 'Título', 'text', { required: true, full: true }],
   ['authors', 'Autor/a', 'picker', { full: true, suggest: allOf('work', 'authors') }],
   ['originalTitle', 'Título original'],
   ['genres', 'Géneros y subgéneros', 'picker', { suggest: allOf('work', 'genres') }],
   ['tags', 'Tropes', 'picker', { suggest: allOf('work', 'tags') }],
+  ['settings', 'Ambientación', 'picker', { suggest: allOf('work', 'settings') }],
   ['saga', 'Saga o serie', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Nº en la saga', 'number'],
   ['characters', 'Personajes favoritos', 'textarea'], ['synopsis', 'Sinopsis', 'textarea']
 ];
@@ -52,6 +73,7 @@ function addBook(preset = {}) {
     ['format', 'Formato', 'select', { options: FORMATS }],
     ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Lista de deseos', 'Prestado', ['', 'No registrar ejemplar']] }],
     ...buyFields, editionFields().find(f => f[0] === 'binding'),
+    ...collabFields(),
     ['status', 'Lectura', 'select', { options: STATUS }],
     ['start', 'Empecé a leerlo (si lo sabes)', 'date'], ['finish', 'Lo terminé (si lo sabes)', 'date'],
     ['rating', 'Mi valoración', 'rate'],
@@ -60,6 +82,7 @@ function addBook(preset = {}) {
     ['sagaTotal', 'Libros en la saga (opcional)', 'number'],
     workFields().find(f => f[0] === 'genres'),
     workFields().find(f => f[0] === 'tags'),
+    workFields().find(f => f[0] === 'settings'),
     ['copyTags', 'Etiquetas de tu ejemplar (para colecciones, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }]
   ];
   const extra = editionFields().filter(f => !['title', 'format', 'translator', 'illustrator', 'narrator', 'binding'].includes(f[0]));
@@ -73,8 +96,9 @@ function addBook(preset = {}) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
       if (same && confirm(`Ya tienes «${same.title}». ¿Añadirlo como otra edición del mismo libro?\n\nAceptar: otra edición. Cancelar: libro aparte.`)) v.existing = same.id;
     }
-    const { work, edition } = createBook({ ...v, ...bought(v), binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
+    const { work, edition } = createBook({ ...v, ...bought(v), binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
     let reading; if (v.status !== 'Pendiente') reading = DB.put({ type: 'reading', workId: work.id, editionId: edition.id, snapshot: snapshot(edition), status: v.status, start: v.start || (v.status === 'Leyendo' ? today() : ''), finish: v.status === 'Leído' ? v.finish : '', unit: unitFor(edition), current: 0, rating: v.status === 'Leído' ? v.rating : 0, review: '' });
+    if (v.collab) DB.put({ ...DB.get(work.id), ...collabValues(v) });
     if (v.isSaga && v.sagaTotal) setSagaTotal(work.saga || v.saga, v.sagaTotal);
     stop?.(); toast('Libro guardado');
     location.hash = `#/libro/${work.id}`;
@@ -93,16 +117,17 @@ function addBook(preset = {}) {
     wrap('saga').hidden = wrap('sagaNumber').hidden = wrap('sagaTotal').hidden = !el('isSaga').checked;
     ['bought', 'price', 'shop', 'binding'].forEach(n => wrap(n).hidden = el('own').value !== 'En propiedad');
     wrap('copyTags').hidden = !el('own').value;
+    toggleCollab(m);
   };
-  ['status', 'isSaga', 'own'].forEach(n => el(n).addEventListener('change', toggle)); toggle();
+  ['status', 'isSaga', 'own', 'collab'].forEach(n => el(n).addEventListener('change', toggle)); toggle();
   const closeOrig = m.close; m.close = () => { stop?.(); closeOrig(); };
   $$('[data-close]', m).forEach(b => b.addEventListener('click', () => stop?.()));
   linkSagaTotal(m);
   // Al elegir una saga que ya existe, trae sus géneros y tropes (se pueden quitar).
-  const added = { genres: [], tags: [] };
+  const added = { genres: [], tags: [], settings: [] };
   const fillFromSaga = () => {
     const books = el('isSaga').checked && el('saga').value ? sagaBooks(norm(el('saga').value)) : [];
-    for (const k of ['genres', 'tags']) {
+    for (const k of ['genres', 'tags', 'settings']) {
       const mine = list(el(k).value).filter(v => !added[k].includes(v));
       added[k] = uniq(books.flatMap(w => w[k] || [])).filter(v => !mine.some(x => norm(x) === norm(v)));
       m.querySelector(`[data-picker=${k}]`).set([...mine, ...added[k]].join(', '));
@@ -120,7 +145,8 @@ function addBook(preset = {}) {
         b.innerHTML = `${coverHTML(d.title, d.cover)}<span>${esc(d.title)}<small>${esc([d.authors.join(', '), d.publisher, d.year, d.language, d.isbn, d.source].filter(Boolean).join(' · '))}</small></span>`;
         b.onclick = () => {
           found = d;
-          for (const k of ['title', 'publisher', 'year', 'published', 'pages', 'isbn', 'language', 'cover']) m.querySelector(`[name="${k}"]`).value = d[k] || '';
+          for (const k of ['title', 'year', 'published', 'pages', 'isbn', 'cover']) m.querySelector(`[name="${k}"]`).value = d[k] || '';
+          for (const k of ['publisher', 'language']) m.querySelector(`[data-picker=${k}]`).set(d[k] || '');
           if (d.authors.length) m.querySelector('[data-picker=authors]').set(d.authors.join(', '));
           $('#results', m).innerHTML = ''; $('#status', m).textContent = 'Datos añadidos abajo. Revisa que sean los de tu edición y guarda.';
         };
@@ -145,13 +171,15 @@ function editWork(w) {
   const e = mainEdition(w), fields = workFields();
   fields.splice(fields.findIndex(x => x[0] === 'sagaNumber') + 1, 0, ['sagaTotal', 'Libros en la saga (opcional)', 'number']);
   if (e) fields.splice(3, 0, ['published', 'Fecha de publicación (edición de portada)', 'date']);
-  const form = formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', ') }, v => {
+  fields.push(...collabFields());
+  const form = formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', '), settings: (w.settings || []).join(', ') }, v => {
     const { published: date, sagaTotal: total, ...rest } = v;
     setSagaTotal(v.saga, total);
-    DB.put({ ...w, ...rest, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags) });
+    DB.put({ ...w, ...rest, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings) });
     if (e && date !== (e.published || '')) DB.put({ ...e, published: date, year: date ? date.slice(0, 4) : e.year });
   });
   linkSagaTotal(form);
+  form.querySelector('[name=collab]').addEventListener('change', () => toggleCollab(form)); toggleCollab(form);
 }
 /* Al cambiar de saga, muestra el total de la saga elegida. */
 function linkSagaTotal(m) {
@@ -217,7 +245,7 @@ function editCopy(e, c) {
     ['loanTo', 'Prestado a'], ['loanDate', 'Fecha del préstamo', 'date'], ['loanDue', 'Devolución prevista', 'date'], ['loanBack', 'Devuelto el', 'date'],
     ['tags', 'Etiquetas (para colecciones, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }],
     ['notes', 'Notas del ejemplar', 'textarea']
-  ], c ? { ...c, tags: (c.tags || []).join(', ') } : { state: 'En propiedad' }, v => {
+  ].filter(x => !x[0].startsWith('loan') || c?.loanTo), c ? { ...c, tags: (c.tags || []).join(', ') } : { state: 'En propiedad' }, v => {
     v.tags = list(v.tags);
     v.location = v.location.split('>').map(x => x.trim()).filter(Boolean).join(' > ');
     if (v.location && !ubicaciones().some(l => l.path === v.location)) DB.put({ type: 'location', path: v.location });
@@ -441,13 +469,14 @@ const Timer = {
 };
 
 /* ---------- colecciones y objetivos ---------- */
-const RULES = [['status', 'Estado de lectura'], ['genre', 'Género'], ['tag', 'Etiqueta del ejemplar'], ['author', 'Autor/a'], ['saga', 'Saga'], ['format', 'Formato'], ['language', 'Idioma'], ['rating', 'Valoración mínima'], ['favorite', 'Favoritos'], ['wish', 'Lista de deseos']];
+const RULES = [['status', 'Estado de lectura'], ['genre', 'Género'], ['tag', 'Etiqueta del ejemplar'], ['setting', 'Ambientación'], ['author', 'Autor/a'], ['saga', 'Saga'], ['format', 'Formato'], ['language', 'Idioma'], ['rating', 'Valoración mínima'], ['favorite', 'Favoritos'], ['wish', 'Lista de deseos']];
 function matches(w, field, value) {
   const v = norm(value);
   switch (field) {
     case 'status': return norm(statusOf(w)) === v;
     case 'genre': return (w.genres || []).some(g => norm(g) === v);
     case 'tag': return (w.tags || []).some(g => norm(g) === v);
+    case 'setting': return (w.settings || []).some(g => norm(g) === v);
     case 'author': return (w.authors || []).some(g => norm(g) === v);
     case 'saga': return norm(w.saga) === v;
     case 'format': return editionsOf(w).some(e => norm(e.format).includes(v));
@@ -483,7 +512,7 @@ function editCollection(c) {
     ['name', 'Nombre', 'text', { required: true, full: true }], ['description', 'Descripción', 'textarea', { rows: 2 }],
     ['color', 'Color', 'color'], ['smart', 'Lista inteligente (se rellena sola)', 'checkbox'],
     ['field', 'Regla: incluir libros por…', 'select', { options: RULES }],
-    ['value', 'Valor (ej. Fantasía, Leído, 4)', 'text', { suggest: [...allOf('copy', 'tags'), ...STATUS, ...allOf('work', 'genres'), ...allOf('work', 'authors')] }]
+    ['value', 'Valor (ej. Fantasía, Leído, 4)', 'text', { suggest: [...allOf('copy', 'tags'), ...STATUS, ...allOf('work', 'genres'), ...allOf('work', 'settings'), ...allOf('work', 'authors')] }]
   ], c || { color: '#d9c8ee' }, v => { DB.put({ ...c, ...v, type: 'collection', workIds: c?.workIds || [] }); });
 }
 function pickBooks(col) {
@@ -500,7 +529,7 @@ function editGoal(g) {
     ['name', 'Nombre (ej. Mi año de fantasía)', 'text', { required: true, full: true }],
     ['metric', 'Contar', 'select', { options: [['books', 'Libros leídos'], ['pages', 'Páginas leídas']] }], ['target', 'Meta', 'number', { required: true }],
     ['period', 'Periodo', 'select', { options: [['year', 'Año'], ['month', 'Mes']] }], ['date', 'Año (2027) o mes (2027-01)', 'text', { required: true }],
-    ['field', 'Reto: solo libros de… (opcional)', 'select', { options: [['', 'Todos'], ['genre', 'Un género'], ['author', 'Un autor/a'], ['saga', 'Una saga'], ['tag', 'Un trope']] }],
+    ['field', 'Reto: solo libros de… (opcional)', 'select', { options: [['', 'Todos'], ['genre', 'Un género'], ['author', 'Un autor/a'], ['saga', 'Una saga'], ['tag', 'Un trope'], ['setting', 'Una ambientación']] }],
     ['value', 'Cuál', 'text', { suggest: [...allOf('work', 'genres'), ...allOf('work', 'authors'), ...DB.all('work').map(w => w.saga)] }]
   ], g || { metric: 'books', period: 'year', date: String(new Date().getFullYear()) }, v => {
     if (!(v.period === 'year' ? /^\d{4}$/ : /^\d{4}-(0[1-9]|1[0-2])$/).test(v.date)) { toast(v.period === 'year' ? 'Escribe el año, por ejemplo 2027.' : 'Escribe el mes así: 2027-01.'); return false; }
@@ -509,14 +538,14 @@ function editGoal(g) {
 }
 
 /* ---------- renombrar, unir y borrar géneros, tropes y autores ---------- */
-const TAXO = { genres: ['Géneros', 'genre'], tags: ['Tropes', 'tag'], authors: ['Autores', 'author'] };
+const TAXO = { genres: ['Géneros', 'genre'], tags: ['Tropes', 'tag'], settings: ['Ambientación', 'setting'], authors: ['Autores', 'author'] };
 const taxoValues = key => uniq(allOf('work', key)).sort((a, b) => a.localeCompare(b, 'es'));
 function manageList(key) {
   const [title] = TAXO[key];
   const m = modal(title, '<input type="text" class="filter" placeholder="Buscar…" aria-label="Buscar"><div class="taxo"></div>');
   const draw = () => {
     const q = norm($('.filter', m).value), works = DB.all('work');
-    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap"><button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">✎</button><button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">🗑</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
+    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap"><button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">✎</button>${key === 'authors' ? '' : `<button type="button" class="btn small" data-mv="${esc(v)}" aria-label="Mover ${esc(v)} a otra categoría" title="Mover a otra categoría">⇄</button>`}<button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">🗑</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
   };
   $('.filter', m).oninput = draw;
   m.addEventListener('click', e => {
@@ -528,9 +557,26 @@ function manageList(key) {
         replaceValue(key, old, v.to); toast('Cambiado en todos los libros'); draw();
       });
     }
+    const mv = e.target.closest('[data-mv]');
+    if (mv) {
+      const v = mv.dataset.mv;
+      formModal(`Mover «${v}»`, [['to', 'Pasarlo a', 'select', { full: true, options: Object.entries(TAXO).filter(([k]) => k !== key && k !== 'authors').map(([k, [t]]) => [k, t]) }]], {}, x => {
+        moveValue(key, x.to, v); toast(`Movido a ${TAXO[x.to][0]}`); draw();
+      });
+    }
     if (rm && confirm(`¿Quitar «${rm.dataset.rm}» de todos los libros? Los libros no se borran.`)) { replaceValue(key, rm.dataset.rm, ''); draw(); App.refresh(); }
   });
   draw();
+}
+function moveValue(from, to, value) {
+  for (const w of DB.all('work')) {
+    if (!(w[from] || []).includes(value)) continue;
+    const dest = w[to] || [];
+    DB.put({ ...w, [from]: w[from].filter(v => v !== value), [to]: dest.some(x => norm(x) === norm(value)) ? dest : [...dest, value] });
+  }
+  for (const type of ['collection', 'goal']) for (const c of DB.all(type)) {
+    if (c.field === TAXO[from][1] && !(type === 'collection' && from === 'tags') && norm(c.value) === norm(value)) DB.put({ ...c, field: type === 'collection' && to === 'tags' ? c.field : TAXO[to][1] });
+  }
 }
 function replaceValue(key, old, next) {
   for (const w of DB.all('work')) {

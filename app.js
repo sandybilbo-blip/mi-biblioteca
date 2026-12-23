@@ -6,7 +6,7 @@ const App = {
     let [page, a, b] = this.route(); if (!V[page]) page = 'inicio';
     const y = scrollY;
     $('#view').innerHTML = V[page](a, b);
-    const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca' }[page] || page;
+    const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
     fitRecent(); scrollTo(0, y); Timer.draw();
   }
@@ -57,6 +57,7 @@ const ACTIONS = {
   'edit-session': id => editSession(DB.get(id)),
   shelf: kind => showShelf(kind),
   saga: key => showSaga(key),
+  bar: i => showBar(+i),
   wish: id => addWish(DB.get(id)),
   'got-it': id => gotIt(DB.get(id)),
   manage: key => manageList(key),
@@ -103,7 +104,8 @@ function bind() {
     if (d.lib && d.lib !== 'q') { lib[d.lib] = t.value; $('#libResults').innerHTML = libResults(); }
     if ('year' in d) { stats.year = t.value; App.refresh(); }
     if (d.text) DB.put({ ...DB.get(d.id), [d.text]: t.value });
-    if (d.check) DB.put({ ...DB.get(d.id), [d.check]: t.checked });
+    if (d.check) { DB.put({ ...DB.get(d.id), [d.check]: t.checked }); if (d.check.startsWith('collab')) App.refresh(); }
+    if ('sagafilter' in d) { sagaFilter = t.value; App.refresh(); }
     if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
     if (d.home) { store.set('home2', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
