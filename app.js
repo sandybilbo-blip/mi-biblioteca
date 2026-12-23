@@ -1,5 +1,37 @@
 /* Navegación y acciones. */
 'use strict';
+/* Camino recorrido: el enlace «←» vuelve a la pantalla de la que vienes. */
+const Trail = {
+  stack: [],
+  names: { inicio: 'Inicio', biblioteca: 'Biblioteca', diario: 'Diario', estadisticas: 'Estadísticas', perfil: 'Perfil', retos: 'Retos', autores: 'Autores', sagas: 'Sagas', colecciones: 'Colecciones', colaboraciones: 'Colaboraciones', novedades: 'Novedades' },
+  label(hash) {
+    const [page, a] = hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch { return p; } });
+    if (page === 'libro') return DB.get(a)?.title;
+    if (page === 'autores' && a) return a;
+    if (page === 'colecciones' && a) return DB.get(a)?.name || 'Colecciones';
+    return this.names[page || 'inicio'];
+  },
+  visit(hash) {
+    // Las pestañas de una misma ficha cuentan como una sola pantalla.
+    const key = h => h.startsWith('#/libro/') ? h.split('/').slice(0, 3).join('/') : h;
+    hash = hash || '#/inicio';
+    const s = this.stack, last = s[s.length - 1], before = s[s.length - 2];
+    if (last && key(last) === key(hash)) s[s.length - 1] = hash;
+    else if (before && key(before) === key(hash)) s.splice(-1, 1);
+    else s.push(hash);
+    if (s.length > 30) s.shift();
+  },
+  apply() {
+    this.visit(location.hash);
+    const link = [...document.querySelectorAll('#view a.small')].find(a => a.textContent.startsWith('← '));
+    if (!link) return;
+    for (let i = this.stack.length - 2; i >= 0; i--) {
+      const name = this.label(this.stack[i]);
+      if (name) { link.setAttribute('href', this.stack[i]); link.textContent = '← ' + name; return; }
+    }
+  }
+};
+
 const App = {
   route() { return location.hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch { return p; } }); },
   refresh() {
@@ -8,7 +40,7 @@ const App = {
     $('#view').innerHTML = V[page](a, b);
     const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
-    fitRecent(); scrollTo(0, y); Timer.draw();
+    Trail.apply(); fitRecent(); scrollTo(0, y); Timer.draw();
   }
 };
 
@@ -74,6 +106,9 @@ const ACTIONS = {
   pick: id => pickBooks(DB.get(id)),
   'new-goal': () => editGoal(),
   'edit-goal': id => editGoal(DB.get(id)),
+  slot: id => pickSlot(id),
+  'toggle-goal': id => { const open = store.get('openGoals', []); store.set('openGoals', open.includes(id) ? open.filter(x => x !== id) : [...open, id]); App.refresh(); },
+  'collab-view': id => { store.set('collabView', id); App.refresh(); },
   'del-goal': id => confirmDo('¿Eliminar este objetivo?', () => DB.remove(id)),
   month: step => { const [y, m] = diary.month.split('-').map(Number); diary.month = today(new Date(y, m - 1 + +step, 1)).slice(0, 7); diary.day = ''; App.refresh(); },
   day: id => { diary.day = diary.day === id ? '' : id; App.refresh(); },
@@ -108,6 +143,7 @@ function bind() {
     if (d.text) DB.put({ ...DB.get(d.id), [d.text]: t.value });
     if (d.check) { DB.put({ ...DB.get(d.id), [d.check]: t.checked }); if (d.check.startsWith('collab')) App.refresh(); }
     if ('sagafilter' in d) { sagaFilter = t.value; App.refresh(); }
+    if ('collabfilter' in d) { collabSender = t.value; App.refresh(); }
     if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
     if (d.home) { store.set('home2', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
@@ -133,6 +169,7 @@ function bind() {
     const box = e.target.closest('[data-work]');
     if (box && e.detail.name === 'work') { DB.put({ ...DB.get(box.dataset.work), rating: e.detail.value, ratingCleared: !e.detail.value }); App.refresh(); }
   });
+  $('.nav').addEventListener('click', e => { if (e.target.closest('a')) Trail.stack = []; });
   addEventListener('hashchange', () => { $$('.back').forEach(m => m.close()); App.refresh(); scrollTo(0, 0); });
   addEventListener('online', () => Sync.run());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) Sync.run(); });

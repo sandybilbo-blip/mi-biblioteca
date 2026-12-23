@@ -244,7 +244,6 @@ button.hbar{width:100%;text-align:left}.hbar .bar{display:block}button.hbar:hove
 .collabbox{margin-bottom:18px}
 .minis{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.mini{width:48px;position:relative}.mini .cover{width:100%;font-size:7px;padding:2px}
 .mini:not(.ok) .cover{opacity:.4;filter:grayscale(.6)}
-.mini.ok::after{content:'✓';position:absolute;right:-4px;bottom:-4px;width:17px;height:17px;border-radius:50%;background:#2f9e76;color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
 .slots{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}.slot{width:66px;text-align:center}.slot .mini{display:block;width:48px;margin:0 auto}
 .slot .hole{display:grid;place-items:center;width:48px;aspect-ratio:2/3;margin:0 auto;border:2px dashed #c9b6dc;border-radius:8px;color:#b39fc9;font-size:20px}
 .slot small{display:block;font-size:11px;line-height:1.2;margin-top:4px;overflow-wrap:anywhere}
@@ -254,3 +253,32 @@ button.hbar{width:100%;text-align:left}.hbar .bar{display:block}button.hbar:hove
 .saga .stackc>.state{left:3px;bottom:4px;font-size:11px;gap:3px;padding:2px 6px 2px 2px}.saga .state i{width:16px;height:16px;font-size:9px}
 .sname{font-size:12px;line-height:1.25}
 .headbtns .btn{padding-left:11px;padding-right:11px}.top{gap:8px}}
+
+/* v11 */
+.goals{align-items:start}
+.slot{width:84px}button.slot{border:0;background:transparent;padding:0;font:inherit;color:inherit;cursor:pointer;align-self:flex-start}
+.slot .mini{display:block;width:48px;margin:0 auto}.slot small{font-size:10.5px;overflow-wrap:break-word;hyphens:manual}
+.coverpick.on .cover{outline:3px solid var(--purple-d);outline-offset:2px}
+.linechart{display:block;width:100%;height:auto;max-height:220px;overflow:visible}
+.linechart polyline{fill:none;stroke:#b197d3;stroke-width:2.5;stroke-linejoin:round}
+.linechart circle{fill:#8f6fb8;stroke:#fff;stroke-width:1.5}.linechart rect{fill:transparent}
+.linechart text{font-size:10px;text-anchor:middle;fill:var(--muted)}.linechart .val{font-weight:700}
+.linechart .hit{cursor:pointer}.linechart .hit:hover circle{fill:#c9628f}
+.trio .stackc{padding-right:36px;width:min(166px,100%)}
+.trio .stackc>:nth-child(-n+3){opacity:1;transform-origin:100% 50%}
+.trio .stackc>:nth-child(-n+3) .cover{border:2px solid #fff;box-shadow:3px 3px 10px #3a2b4755}
+.trio .stackc>:nth-child(2){transform:translateX(18px) scale(.94)}
+.trio .stackc>:nth-child(3){transform:translateX(36px) scale(.88)}
+.latemark{position:absolute;z-index:2;top:5px;right:5px;background:#fdecc8;border-radius:99px;padding:2px 5px;font-size:13px}
+@media(max-width:600px){
+ .trio .stackc{padding-right:22px}
+ .trio .stackc>:nth-child(2){transform:translateX(11px) scale(.94)}
+ .trio .stackc>:nth-child(3){transform:translateX(22px) scale(.88)}
+ .nav a{padding:3px 2px;font-size:9.5px;flex:1;min-width:0;align-items:center;text-align:center}
+}
+@media(min-width:601px) and (max-width:1150px){.nav a{padding:8px 8px}.nav a i{display:none}}
+/* la pila queda centrada tenga una, dos o tres portadas */
+.trio .stackc{padding-right:0;width:min(140px,100% - 36px)}
+.trio .stackc:has(>:nth-child(2)){margin-right:18px}
+.trio .stackc:has(>:nth-child(3)){margin-right:36px}
+@media(max-width:600px){.trio .stackc{padding-right:0;width:min(140px,100% - 22px)}.trio .stackc:has(>:nth-child(2)){margin-right:11px}.trio .stackc:has(>:nth-child(3)){margin-right:22px}}

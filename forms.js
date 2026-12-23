@@ -416,7 +416,7 @@ function shelfModal(title, items, { empty = '', footer = '', count = true } = {}
 function showSaga(key) {
   const books = sagaBooks(key); if (!books.length) return;
   const name = books[0].saga;
-  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: w.sagaNumber ? '#' + w.sagaNumber : '' })), { count: false });
+  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { count: false });
   $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">✎</button>');
   $('.pencil', m).onclick = () => formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { full: true, required: true }], ['total', 'Libros en la saga (opcional)', 'number', { full: true }]], { name, total: sagaTotal(name) || '' }, v => {
     if (!v.name) { toast('Escribe el nombre de la saga.'); return false; }
@@ -436,7 +436,7 @@ function renameSaga(old, name, total) {
     if (c.field === 'saga' && norm(c.value) === key && c.value !== name) DB.put({ ...c, value: name });
   }
 }
-const sagaBooks = key => DB.all('work').filter(w => w.saga && norm(w.saga) === key).sort((a, b) => (num(a.sagaNumber) || 1e9) - (num(b.sagaNumber) || 1e9));
+const sagaBooks = key => DB.all('work').filter(w => w.saga && norm(w.saga) === key).sort((a, b) => sagaOrder(a) - sagaOrder(b));
 function pickNext() {
   const works = DB.all('work').filter(w => statusOf(w) === 'Pendiente').sort((a, b) => a.title.localeCompare(b.title, 'es'));
   const chosen = new Set(nextIds());
@@ -592,13 +592,14 @@ function editGoal(g) {
 
 /* ---------- renombrar, unir y borrar géneros, tropes y autores ---------- */
 const TAXO = { genres: ['Géneros', 'genre'], tags: ['Tropes', 'tag'], settings: ['Ambientación', 'setting'], authors: ['Autores', 'author'] };
-const taxoValues = key => uniq(allOf('work', key)).sort((a, b) => a.localeCompare(b, 'es'));
+const EDTAXO = { publisher: ['Editoriales'], language: ['Idiomas'] };
+const taxoValues = key => uniq(allOf(EDTAXO[key] ? 'edition' : 'work', key)).sort((a, b) => a.localeCompare(b, 'es'));
 function manageList(key) {
-  const [title] = TAXO[key];
+  const [title] = TAXO[key] || EDTAXO[key];
   const m = modal(title, '<input type="text" class="filter" placeholder="Buscar…" aria-label="Buscar"><div class="taxo"></div>');
   const draw = () => {
-    const q = norm($('.filter', m).value), works = DB.all('work');
-    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap"><button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">✎</button>${key === 'authors' ? '' : `<button type="button" class="btn small" data-mv="${esc(v)}" aria-label="Mover ${esc(v)} a otra categoría" title="Mover a otra categoría">⇄</button>`}<button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">🗑</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
+    const q = norm($('.filter', m).value), works = DB.all(EDTAXO[key] ? 'edition' : 'work');
+    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${EDTAXO[key] ? uniq(works.filter(e => e[key] === v).map(e => e.workId)).length : works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap"><button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">✎</button>${key === 'authors' || EDTAXO[key] ? '' : `<button type="button" class="btn small" data-mv="${esc(v)}" aria-label="Mover ${esc(v)} a otra categoría" title="Mover a otra categoría">⇄</button>`}<button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">🗑</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
   };
   $('.filter', m).oninput = draw;
   m.addEventListener('click', e => {
@@ -607,7 +608,7 @@ function manageList(key) {
       const old = ren.dataset.ren;
       formModal(`Cambiar «${old}»`, [['to', 'Cambiar por (elige uno para unirlos, o escribe el nombre correcto)', 'picker', { single: true, suggest: taxoValues(key).filter(v => v !== old) }]], {}, v => {
         if (!v.to) { toast('Elige o escribe el nuevo nombre.'); return false; }
-        replaceValue(key, old, v.to); toast('Cambiado en todos los libros'); draw();
+        replaceValue(key, old, v.to); toast('Cambiado en todos los libros'); draw(); App.refresh();
       });
     }
     const mv = e.target.closest('[data-mv]');
@@ -639,6 +640,12 @@ function renameChallengeItem(key, old, to, next) {
   }
 }
 function replaceValue(key, old, next) {
+  if (EDTAXO[key]) {
+    for (const e of DB.all('edition')) if (e[key] === old) DB.put({ ...e, [key]: next });
+    if (key === 'publisher' && next) for (const c of DB.all('copy')) if (c.collabFrom === old) DB.put({ ...c, collabFrom: next });
+    if (next) for (const c of DB.all('collection')) if (c.field === key && norm(c.value) === norm(old)) DB.put({ ...c, value: next });
+    return;
+  }
   for (const w of DB.all('work')) {
     if ((w[key] || []).includes(old)) DB.put({ ...w, [key]: uniq(w[key].map(v => v === old ? next : v)) });
   }

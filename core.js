@@ -56,7 +56,8 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s = '') => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-const num = v => Number(v) || 0;
+const num = v => Number(typeof v === 'string' ? v.replace(',', '.') : v) || 0;
+const sagaOrder = w => String(w.sagaNumber ?? '').trim() === '' ? 1e9 : num(w.sagaNumber);
 const uniq = a => [...new Set(a.filter(Boolean))];
 const list = s => uniq(String(s || '').split(/[,;]/).map(x => x.trim()));
 const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -180,7 +181,7 @@ const ubicaciones = () => DB.all('location').sort((a, b) => a.path.localeCompare
 /* Crea obra + edición + (ejemplar) + (lectura) a partir de un registro plano */
 function createBook(d) {
   let w = d.workId && DB.get(d.workId);
-  if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], settings: d.settings || [], saga: d.saga || '', sagaNumber: d.sagaNumber || '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
+  if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], settings: d.settings || [], saga: d.saga || '', sagaNumber: d.sagaNumber ?? '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
   const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: (d.published || '').slice(0, 4) || d.year || '', published: d.published || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], binding: d.binding || '', cover: d.cover || '' });
   if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '', price: d.price || '', shop: d.shop || '', ...d.extra });
   return { work: w, edition: e };
