@@ -276,9 +276,26 @@ button.hbar{width:100%;text-align:left}.hbar .bar{display:block}button.hbar:hove
  .trio .stackc>:nth-child(3){transform:translateX(22px) scale(.88)}
  .nav a{padding:3px 2px;font-size:9.5px;flex:1;min-width:0;align-items:center;text-align:center}
 }
-@media(min-width:601px) and (max-width:1150px){.nav a{padding:8px 8px}.nav a i{display:none}}
+@media(min-width:601px) and (max-width:1150px){.nav a{flex-direction:column;gap:0;padding:4px 7px;font-size:12px;border-radius:14px}.nav a i{font-size:18px;line-height:1.2}}
 /* la pila queda centrada tenga una, dos o tres portadas */
 .trio .stackc{padding-right:0;width:min(140px,100% - 36px)}
 .trio .stackc:has(>:nth-child(2)){margin-right:18px}
 .trio .stackc:has(>:nth-child(3)){margin-right:36px}
 @media(max-width:600px){.trio .stackc{padding-right:0;width:min(140px,100% - 22px)}.trio .stackc:has(>:nth-child(2)){margin-right:11px}.trio .stackc:has(>:nth-child(3)){margin-right:22px}}
+
+/* v11.1 */
+.yearhead{margin:22px 0 4px;padding-bottom:4px;border-bottom:2px solid var(--line);color:var(--purple-d)}
+.collabhead{flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.modal.picks{min-width:min(300px,100%)}.modal.picks p{width:0;min-width:100%}
+.modal.picks .covergrid{display:flex;flex-wrap:wrap;align-items:flex-start}
+.modal.picks .coverpick{width:94px;flex:none}
+@media(max-width:600px){
+ .modal.picks .coverpick{width:74px}
+ .slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 6px;align-items:start}
+ .slot{width:auto;min-width:0}.slot .mini,.slot .hole{width:100%;max-width:80px}
+ .month{gap:6px;padding:5px 0}
+ .month .badge{width:22px;height:22px;font-size:11px}
+ .month .mname{width:24px;font-size:12px}
+ .month .minis{flex:1;display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px;min-height:0;margin:0}
+ .month .minis a{width:auto;min-width:0}.month .minis .cover{width:100%;border-radius:3px;font-size:0;padding:0}
+}

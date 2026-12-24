@@ -49,20 +49,20 @@ function fieldHTML([key, label, type = 'text', opts = {}], v) {
   if (type === 'checkbox') return `<label class="check full"><input type="checkbox" name="${key}"${v ? ' checked' : ''}> ${label}</label>`;
   if (type === 'rate') return `<div class="full"><div class="tiny muted">${label}</div>${rateHTML(key, v)}</div>`;
   if (type === 'multi') return `<div class="full"><div class="tiny muted">${label}</div><div class="chips" data-multi="${key}">${opts.options.map(o => `<button type="button" class="chip${(v || []).includes(o) ? ' on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
-  if (type === 'picker') return `<div class="field full" data-picker="${key}"${opts.single ? ' data-single' : ''}><div class="flabel">${label}</div><input type="hidden" name="${key}" value="${esc(v)}"><div class="pickbox"><span class="picked"></span><input type="text" class="pick-q" placeholder="${esc(opts.placeholder || 'Añadir…')}" aria-label="${esc(label)}" autocomplete="off"><span class="caret" aria-hidden="true">▾</span></div><div class="droplist" hidden><div class="options"></div><button type="button" class="pick-new" hidden></button></div></div>`;
+  if (type === 'picker') return `<div class="field full" data-picker="${key}"${opts.single ? ' data-single' : ''}${opts.one ? ' data-one' : ''}><div class="flabel">${label}</div><input type="hidden" name="${key}" value="${esc(v)}"><div class="pickbox"><span class="picked"></span><input type="text" class="pick-q" placeholder="${esc(opts.placeholder || 'Añadir…')}" aria-label="${esc(label)}" autocomplete="off"><span class="caret" aria-hidden="true">▾</span></div><div class="droplist" hidden><div class="options"></div><button type="button" class="pick-new" hidden></button></div></div>`;
   const dl = opts.suggest ? `<datalist id="dl-${key}">${uniq(opts.suggest).map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : '';
   return `<label${full}>${label}<input name="${key}" type="${type}" value="${esc(v)}"${dl ? ` list="dl-${key}"` : ''}${opts.required ? ' required' : ''}${type === 'number' ? ' min="0" step="any"' : ''} placeholder="${esc(opts.placeholder || '')}">${dl}</label>`;
 }
 /* Elegir de lo que ya existe (uno o varios) o crear uno nuevo. Guarda texto separado por comas. */
 function initPicker(box, suggestions) {
-  const single = box.hasAttribute('data-single'), hidden = $('input[type=hidden]', box), q = $('.pick-q', box);
+  const single = box.hasAttribute('data-single'), one = box.hasAttribute('data-one'), hidden = $('input[type=hidden]', box), q = $('.pick-q', box);
   const all = () => [...new Map(suggestions.filter(Boolean).map(s => [norm(s), String(s).trim()])).values()].sort((a, b) => a.localeCompare(b, 'es'));
   const values = () => single ? [hidden.value.trim()].filter(Boolean) : list(hidden.value);
   const canon = s => all().find(o => norm(o) === norm(s)) || s.trim();
   const write = next => { hidden.value = uniq(next).join(', '); draw(); hidden.dispatchEvent(new Event('change', { bubbles: true })); };
   const add = text => {
     const parts = (single ? [text] : list(text)).map(canon).filter(Boolean); if (!parts.length) return;
-    q.value = ''; write(single ? [parts[0]] : [...values(), ...parts]);
+    q.value = ''; write(single || one ? [parts[0]] : [...values(), ...parts]);
   };
   const drop = $('.droplist', box);
   const open = show => { drop.hidden = !show; box.classList.toggle('open', show); };
@@ -84,12 +84,12 @@ function initPicker(box, suggestions) {
     else if (e.target.closest('.pick-new')) add(q.value);
     else if (e.target.closest('.pickbox')) { q.focus(); return open(true); }
     else return;
-    if (single) open(false);
+    if (single || one) open(false);
   });
   q.addEventListener('focus', () => { draw(); open(true); });
   q.addEventListener('input', () => { draw(); open(true); });
   q.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); add(q.value); if (single) open(false); }
+    if (e.key === 'Enter') { e.preventDefault(); add(q.value); if (single || one) open(false); }
     if (e.key === 'Escape') open(false);
   });
   // Se cierra al pulsar fuera (después del clic, para que la pantalla no se mueva a mitad).
@@ -97,7 +97,7 @@ function initPicker(box, suggestions) {
   document.addEventListener('click', outside, true);
   q.addEventListener('keydown', e => { if (e.key === 'Tab') open(false); });
   box.commit = () => add(q.value);
-  box.set = text => write(single ? [canon(text)] : list(text).map(canon));
+  box.set = text => write(single ? [canon(text)] : list(text).slice(0, one ? 1 : undefined).map(canon));
   draw();
 }
 function readForm(form, fields) {
@@ -111,10 +111,32 @@ function readForm(form, fields) {
   }
   return out;
 }
+/* El año sale de la fecha de publicación; páginas o minutos según el formato. */
+function linkBookFields(form) {
+  const published = form.elements.published, year = form.elements.year;
+  if (published && year) ['input', 'change'].forEach(t => published.addEventListener(t, () => { if (published.value) year.value = published.value.slice(0, 4); }));
+  const format = form.elements.format, pages = form.elements.pages, minutes = form.elements.minutes;
+  if (!format || !pages || !minutes) return;
+  const show = () => { const audio = format.value === 'Audiolibro'; pages.closest('label').hidden = audio; minutes.closest('label').hidden = !audio; };
+  format.addEventListener('change', show); show();
+}
+/* «Terminado el mismo día»: copia la fecha de inicio en la de fin. */
+function linkSameDay(form) {
+  const { sameDay, start, finish, status } = form.elements;
+  if (!sameDay) return;
+  const sync = () => {
+    const done = status.value === 'Leído', on = done && sameDay.checked;
+    sameDay.closest('label').hidden = !done;
+    finish.readOnly = on;
+    if (on) finish.value = start.value;
+  };
+  [sameDay, start, status].forEach(x => ['input', 'change'].forEach(t => x.addEventListener(t, sync))); sync();
+}
 function formModal(title, fields, values, onSave, { before = '', save = 'Guardar' } = {}) {
   const m = modal(title, `${before}<form><div class="form">${fields.map(f => fieldHTML(f, values?.[f[0]])).join('')}</div><div class="actions"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">${save}</button></div></form>`);
   const form = $('form', m);
   fields.filter(f => f[2] === 'picker').forEach(f => initPicker($(`[data-picker="${f[0]}"]`, form), f[3].suggest));
+  linkBookFields(form);
   form.addEventListener('click', e => { const c = e.target.closest('[data-multi] .chip'); if (c) c.classList.toggle('on'); });
   form.addEventListener('submit', e => { e.preventDefault(); if (onSave(readForm(form, fields)) !== false) { m.close(); App.refresh(); } });
   return m;

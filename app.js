@@ -143,7 +143,7 @@ function bind() {
     if (d.text) DB.put({ ...DB.get(d.id), [d.text]: t.value });
     if (d.check) { DB.put({ ...DB.get(d.id), [d.check]: t.checked }); if (d.check.startsWith('collab')) App.refresh(); }
     if ('sagafilter' in d) { sagaFilter = t.value; App.refresh(); }
-    if ('collabfilter' in d) { collabSender = t.value; App.refresh(); }
+    if ('collabfilter' in d) { collabFilter[d.collabfilter] = t.value; App.refresh(); }
     if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
     if (d.home) { store.set('home2', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
