@@ -2,7 +2,10 @@
 'use strict';
 const V = {};
 const empty = (title, text, button = '') => `<div class="empty"><b>${title}</b>${text}${button ? `<div style="margin-top:12px">${button}</div>` : ''}</div>`;
-const btn = (act, label, id = '', cls = '') => `<button class="btn ${cls}" data-act="${act}"${id ? ` data-id="${esc(id)}"` : ''}>${label}</button>`;
+const btn = (act, label, id = '', cls = '') => {
+  const icon = ICONS[label];
+  return `<button class="btn ${cls}${icon ? ' round' : ''}" data-act="${act}"${id ? ` data-id="${esc(id)}"` : ''}${icon ? ` aria-label="${icon[1]}" title="${icon[1]}"` : ''}>${icon ? icon[0] : label}</button>`;
+};
 const card = w => `<a class="book" href="#/libro/${w.id}">${workCover(w, w.favorite ? '<b class="fav">♥</b>' : '')}<h4 title="${esc(w.title)}">${esc(w.title)}</h4><div class="sub">${esc(authorsText(w))}</div><div class="sub">${stars(w.rating) || esc(statusOf(w))}</div></a>`;
 const detailCard = w => `<a class="book" href="#/libro/${w.id}">${workCover(w)}<div style="min-width:0"><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}</div><div>${stars(w.rating)}</div><div class="chips"><span class="chip">${statusOf(w)}</span>${(w.genres || []).slice(0, 2).map(g => `<span class="chip">${esc(g)}</span>`).join('')}</div></div></a>`;
 const grid = works => `<div class="grid">${works.map(card).join('')}</div>`;
@@ -137,7 +140,7 @@ V.inicio = () => {
   const sections = {
     trio,
     quote: quoteBlock,
-    reading: () => active.length ? `<div class="section"><h3>Leyendo ahora</h3></div><div class="cards">${active.map(r => { const w = DB.get(r.workId), e = DB.get(r.editionId) || r.snapshot; return `<div class="item" style="margin:0"><a href="#/libro/${w.id}" style="width:70px;flex:none;text-decoration:none">${coverOfReading(r)}</a><div class="body"><h4>${esc(w.title)}</h4><div class="small muted">${esc(e?.language || '')} ${esc(e?.publisher || '')}</div><div class="bar"><i style="width:${percent(r)}%"></i></div><div class="small muted">${progressText(r)}</div><div class="row" style="margin-top:8px">${btn('session', '＋ Sesión', w.id, 'small')}${btn('timer', '⏱ Cronómetro', w.id, 'small')}</div></div></div>`; }).join('')}</div>` : '',
+    reading: () => active.length ? `<div class="section"><h3>Leyendo ahora</h3></div><div class="cards${active.length > 1 ? ' reading-row' : ''}">${active.map(r => { const w = DB.get(r.workId), e = DB.get(r.editionId) || r.snapshot; return `<div class="item" style="margin:0"><a href="#/libro/${w.id}" style="width:70px;flex:none;text-decoration:none">${coverOfReading(r)}</a><div class="body"><h4>${esc(w.title)}</h4><div class="small muted">${esc(e?.language || '')} ${esc(e?.publisher || '')}</div><div class="bar"><i style="width:${percent(r)}%"></i></div><div class="small muted">${progressText(r)}</div><div class="row" style="margin-top:8px">${btn('session', '＋ Sesión', w.id, 'small')}${btn('timer', '⏱ Cronómetro', w.id, 'small')}</div></div></div>`; }).join('')}</div>` : '',
     goals: () => { const goals = DB.all('goal').filter(g => goalRange(g)[1] >= today()).sort((a, b) => goalRange(a)[1].localeCompare(goalRange(b)[1])); return `<div class="section between"><h3>Mis retos</h3>${btn('new-goal', '＋ Reto', '', 'small')}</div>` + (goals.length ? `<div class="cols goals">${goals.map(goalHTML).join('')}</div>` : empty('Sin retos activos', 'Ponte una meta, sin presión.')); },
     upcoming: upcomingBlock,
     favorites: () => { const l = works.filter(w => w.favorite).slice(-6).reverse(); return l.length ? `<div class="section"><h3>Favoritos ♥</h3></div>${grid(l)}` : ''; },
@@ -162,7 +165,7 @@ const MARKS = [
 ];
 const marks = () => `<div class="marks">${MARKS.map(([name, color, icon]) => `<button type="button" class="mark${lib.status === name ? ' on' : ''}" style="background:${color}" data-act="lib-status" data-id="${name}" aria-label="${name}" title="${name}" aria-pressed="${lib.status === name}">${icon}${lib.status === name ? `<span>${name}</span>` : ''}</button>`).join('')}</div>`;
 const LIBNAV = [['biblioteca', 'Libros'], ['sagas', 'Sagas'], ['colecciones', 'Listas'], ['autores', 'Autores'], ['colaboraciones', 'Colabs']];
-const libHead = on => `<h2>Mi biblioteca</h2><nav class="libtabs">${LIBNAV.map(([p, t]) => `<a href="#/${p}" class="${p === on ? 'on' : ''}"${p === on ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+const libHead = on => `<nav class="libtabs">${LIBNAV.map(([p, t]) => `<a href="#/${p}" class="${p === on ? 'on' : ''}"${p === on ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
 const haystack = w => [w.title, w.originalTitle, w.saga, ...(w.authors || []), ...(w.tags || []), ...(w.genres || []), ...(w.settings || []), ...editionsOf(w).flatMap(e => [e.title, e.isbn, e.publisher])].join(' ');
 function quickSearch() {
   const m = modal('Buscar en mi biblioteca', '<input type="search" placeholder="Título, autor, saga, ISBN, trope…" aria-label="Buscar en mi biblioteca"><div class="covergrid found"></div>');
@@ -517,7 +520,7 @@ V.perfil = () => {
   <div class="stack section">
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
-  <p class="tiny muted">Mi biblioteca · versión 11.5</p>
+  <p class="tiny muted">Mi biblioteca · versión 11.6</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Mi pantalla de inicio</h3><div class="stack">${HOME.map(([k, t]) => `<label class="row"><input type="checkbox" data-home="${k}"${show.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</div></div>
   <div class="panel"><h3>Nombres y etiquetas</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${[...Object.entries(TAXO), ...Object.entries(EDTAXO)].map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
@@ -598,23 +601,40 @@ V.novedades = () => {
 /* Leídos a los que les faltan estrellas o huellas. La lista no cambia hasta cerrar la ventana. */
 function rateQueue() {
   const lastRead = w => readingsOf(w).filter(r => r.status === 'Leído').sort((a, b) => (a.finish || '').localeCompare(b.finish || '')).pop();
-  const queue = DB.all('work').filter(w => lastRead(w) && (!num(w.rating) || !(w.emotions || []).length))
+  const missing = { all: w => !num(w.rating) || !(w.emotions || []).length, rating: w => !num(w.rating), huellas: w => !(w.emotions || []).length };
+  const pick = f => DB.all('work').filter(w => lastRead(w) && missing[f](w))
     .sort((a, b) => (lastRead(b).finish || '').localeCompare(lastRead(a).finish || '')).map(w => w.id);
-  const m = modal('Valora tus lecturas', '<div class="rq"></div>', { onClose: () => App.refresh() });
+  let filter = 'all', queue = pick(filter);
+  const onResize = () => fit();
+  const m = modal('Valora tus lecturas', '<div class="rqfilters"></div><div class="rq"></div>', { onClose: () => { removeEventListener('resize', onResize); App.refresh(); } });
   $('.modal', m).classList.add('rateq');
   const box = $('.rq', m);
   let i = 0;
+  /* En el ordenador, todo se encoge lo necesario para no tener barra vertical. */
+  const fit = () => {
+    const win = $('.modal', m);
+    box.style.zoom = '';
+    if (innerWidth <= 600) return;
+    for (let z = 1; z > .55 && win.scrollHeight > win.clientHeight + 1; z -= .04) box.style.zoom = z - .04;
+  };
+  addEventListener('resize', onResize);
+  const filters = $('.rqfilters', m);
+  const drawFilters = () => filters.innerHTML = [['all', 'Todos'], ['rating', 'Sin nota'], ['huellas', 'Sin huellas']].map(([f, t]) => `<button type="button" class="chip${f === filter ? ' on' : ''}" data-f="${f}" aria-pressed="${f === filter}">${t} · ${pick(f).length}</button>`).join('');
+  filters.addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filter = b.dataset.f; queue = pick(filter); i = 0; draw(); });
   const draw = () => {
+    drawFilters();
     const w = queue.length && DB.get(queue[i]);
-    if (!w) { box.innerHTML = '<p class="muted" style="text-align:center">¡Lo tienes todo valorado! 🎉</p>'; return; }
+    if (!w) { box.innerHTML = '<p class="muted" style="text-align:center">¡No queda nada por valorar aquí! 🎉</p>'; box.style.zoom = ''; return; }
     const r = lastRead(w), side = (n, cls) => { const x = queue[n] && DB.get(queue[n]); return `<div class="side ${cls}" data-go="${n - i}">${x ? workCover(x) : ''}</div>`; };
     box.innerHTML = `<div class="rqcount">${i + 1} de ${queue.length}</div>
       <div class="rqstage">${side(i - 1, 'prev')}<div class="now">${workCover(w)}</div>${side(i + 1, 'next')}
-      <button type="button" class="rqarrow prev" data-go="-1" aria-label="Libro anterior"${i ? '' : ' hidden'}>‹</button><button type="button" class="rqarrow next" data-go="1" aria-label="Libro siguiente"${i < queue.length - 1 ? '' : ' hidden'}>›</button></div>
+      <button type="button" class="rqarrow prev" data-go="-1" aria-label="Libro anterior"${i ? '' : ' hidden'}>${ICONS['‹'][0]}</button><button type="button" class="rqarrow next" data-go="1" aria-label="Libro siguiente"${i < queue.length - 1 ? '' : ' hidden'}>${ICONS['›'][0]}</button></div>
       <h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}</div>${r.finish ? `<div class="rqdate">Leído ${fdate(r.finish)}</div>` : ''}
       <div class="rqlabel">Nota</div>${rateHTML('queue', w.rating)}
       <div class="rqlabel">Huellas emocionales</div><div class="chips">${EMOTIONS.map(x => `<button type="button" class="chip${(w.emotions || []).includes(x) ? ' on' : ''}" data-huella="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <details><summary class="small">Reseña (opcional)</summary><textarea rows="4" aria-label="Mi reseña">${esc(w.review)}</textarea></details>`;
+    fit();
+    $('details', box).addEventListener('toggle', fit);
   };
   const go = step => { const n = i + step; if (n < 0 || n >= queue.length) return; document.activeElement?.blur(); i = n; draw(); $('.modal', m).scrollTop = 0; };
   box.addEventListener('click', e => {
@@ -623,11 +643,13 @@ function rateQueue() {
     const w = DB.get(queue[i]), v = h.dataset.huella, had = (w.emotions || []).includes(v);
     DB.put({ ...w, emotions: had ? w.emotions.filter(x => x !== v) : [...(w.emotions || []), v] });
     h.classList.toggle('on', !had);
+    drawFilters();
   });
   box.addEventListener('rated', e => {
     const w = DB.get(queue[i]), r = lastRead(w), value = e.detail.value;
     DB.put({ ...w, rating: value, ratingCleared: !value });
     if (!num(r.rating) && value) DB.put({ ...r, rating: value });
+    drawFilters();
   });
   box.addEventListener('change', e => { if (e.target.matches('textarea')) DB.put({ ...DB.get(queue[i]), review: e.target.value }); });
   // Con el dedo: deslizar a la derecha, anterior; a la izquierda, siguiente.

@@ -438,20 +438,11 @@ function showShelf(kind) {
 }
 /* Una fila de portadas centrada; la ventana mide lo justo y, si hay muchas, se desliza. */
 function shelfModal(title, items, { empty = '', footer = '', count = false, bare = true, labels = false } = {}) {
-  const m = modal(title, `${count && !bare ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><button type="button" class="arrow" data-slide="-1" aria-label="Anteriores">‹</button><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}${labels && x.label ? `<small>${esc(x.label)}</small>` : ''}</a>`).join('')}</div></div><button type="button" class="arrow" data-slide="1" aria-label="Siguientes">›</button></div>` : `<p class="muted">${empty}</p>`}${footer}`);
+  const m = modal(title, `${count && !bare ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}${labels && x.label ? `<small>${esc(x.label)}</small>` : ''}</a>`).join('')}</div></div></div>` : `<p class="muted">${empty}</p>`}${footer}`);
   const box = $('.modal', m);
   box.classList.add('fit'); if (bare) box.classList.add('bare');
-  box.style.setProperty('--n', Math.min(4, Math.max(labels ? 3 : 2, items.length)));
-  const track = $('.track', m);
-  if (track) {
-    const check = () => $$('.arrow', m).forEach(a => a.hidden = track.scrollWidth <= track.clientWidth + 2);
-    check(); requestAnimationFrame(check);
-  }
-  m.addEventListener('click', e => {
-    if (e.target === m) m.close();
-    const a = e.target.closest('[data-slide]');
-    if (a) track.scrollBy({ left: a.dataset.slide * track.clientWidth * .8, behavior: 'smooth' });
-  });
+  box.style.setProperty('--n', Math.min(innerWidth > 600 ? 6 : 4, Math.max(labels ? 3 : 2, items.length)));
+  m.addEventListener('click', e => { if (e.target === m) m.close(); });
   return m;
 }
 function showSaga(key) {
@@ -459,15 +450,15 @@ function showSaga(key) {
   const name = books[0].saga;
   const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { bare: false, labels: true });
   $('.modal', m).classList.add('sagamodal');
-  $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">✎</button>');
-  $('.pencil', m).onclick = () => formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { full: true, required: true }], ['total', 'Libros en la saga (opcional)', 'number', { full: true }]], { name, total: sagaTotal(name) || '' }, v => {
+  $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">' + ICONS['✎'][0] + '</button>');
+  $('.pencil', m).onclick = () => $('.modal', formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { required: true }], ['total', 'N.º libros', 'number']], { name, total: sagaTotal(name) || '' }, v => {
     if (!v.name) { toast('Escribe el nombre de la saga.'); return false; }
     const next = norm(v.name), other = next !== key && sagaBooks(next);
     if (other?.length && !confirm(`Ya tienes la saga «${other[0].saga}». ¿Unir las dos?`)) return false;
     const finalName = other?.length ? other[0].saga : v.name;
     renameSaga(name, finalName, v.total);
     m.close(); toast('Guardado'); setTimeout(() => showSaga(next));
-  });
+  })).classList.add('sagaedit');
 }
 function renameSaga(old, name, total) {
   const key = norm(old), next = norm(name);
@@ -530,7 +521,24 @@ const Timer = {
 };
 
 /* ---------- colecciones y objetivos ---------- */
-const RULES = [['status', 'Estado de lectura'], ['genre', 'Género'], ['tag', 'Etiqueta del ejemplar'], ['setting', 'Ambientación'], ['author', 'Autor/a'], ['saga', 'Saga'], ['format', 'Formato'], ['language', 'Idioma'], ['rating', 'Valoración mínima'], ['favorite', 'Favoritos'], ['wish', 'Lista de deseos']];
+const RULES = [['status', 'Estado de lectura'], ['genre', 'Género'], ['tag', 'Etiqueta del ejemplar'], ['setting', 'Ambientación'], ['author', 'Autor/a'], ['saga', 'Saga'], ['format', 'Formato'], ['language', 'Idioma'], ['rating', 'Valoración mínima'], ['favorite', 'Favoritos'], ['wish', 'Lista de deseos'], ['own', 'Posesión']];
+/* Opciones de «Valor» según la regla. Favoritos y deseos no necesitan ninguna. */
+function ruleValues(field) {
+  const sorted = l => uniq(l.filter(Boolean)).sort((a, b) => a.localeCompare(b, 'es')).map(x => [x, x]);
+  switch (field) {
+    case 'status': return STATUS.map(x => [x, x]);
+    case 'genre': return sorted(allOf('work', 'genres'));
+    case 'tag': return sorted(allOf('copy', 'tags'));
+    case 'setting': return sorted(allOf('work', 'settings'));
+    case 'author': return sorted(allOf('work', 'authors'));
+    case 'saga': return sorted(allOf('work', 'saga'));
+    case 'format': return FORMATS.map(x => [x, x]);
+    case 'language': return sorted(allOf('edition', 'language'));
+    case 'rating': return [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1].map(n => [String(n), n === 5 ? '5 ★' : `${String(n).replace('.', ',')} ★ o más`]);
+    case 'own': return OWN.map(x => [x, x]);
+    default: return [];
+  }
+}
 function matches(w, field, value) {
   const v = norm(value);
   switch (field) {
@@ -556,6 +564,7 @@ function copyMatches({ c, e, w }, field, value) {
   if (field === 'format') return norm(e.format).includes(v);
   if (field === 'language') return norm(e.language) === v;
   if (field === 'wish') return c.state === 'Lista de deseos';
+  if (field === 'own') return c.state === value;
   return matches(w, field, value);
 }
 /* Colecciones manuales creadas antes (por obra): un ejemplar de cada libro. */
@@ -569,12 +578,27 @@ function collectionItems(col) {
   return allCopies().filter(x => ids.has(x.c.id));
 }
 function editCollection(c) {
-  formModal(c ? 'Editar lista' : 'Nueva lista', [
+  const m = formModal(c ? 'Editar lista' : 'Nueva lista', [
     ['name', 'Nombre', 'text', { required: true, full: true }], ['description', 'Descripción', 'textarea', { rows: 2 }],
     ['color', 'Color', 'color'], ['smart', 'Lista inteligente (se rellena sola)', 'checkbox'],
     ['field', 'Regla: incluir libros por…', 'select', { options: RULES }],
-    ['value', 'Valor (ej. Fantasía, Leído, 4)', 'text', { suggest: [...allOf('copy', 'tags'), ...STATUS, ...allOf('work', 'genres'), ...allOf('work', 'settings'), ...allOf('work', 'authors')] }]
+    ['value', 'Valor', 'select', { options: [] }]
   ], c || { color: '#d9c8ee' }, v => { DB.put({ ...c, ...v, type: 'collection', workIds: c?.workIds || [] }); });
+  const el = n => m.querySelector(`[name="${n}"]`);
+  const show = () => {
+    el('field').closest('label').hidden = !el('smart').checked;
+    el('value').closest('label').hidden = !el('smart').checked || !ruleValues(el('field').value).length;
+  };
+  const fill = wanted => {
+    const options = ruleValues(el('field').value);
+    el('value').innerHTML = options.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('') || '<option value=""></option>';
+    const found = options.find(([v]) => norm(v) === norm(wanted));
+    if (found) el('value').value = found[0];
+    show();
+  };
+  el('field').addEventListener('change', () => fill(''));
+  el('smart').addEventListener('change', show);
+  fill(c?.value || '');
 }
 function pickBooks(col) {
   const items = allCopies().sort((a, b) => a.w.title.localeCompare(b.w.title, 'es')), chosen = new Set(chosenCopies(col));
@@ -641,7 +665,7 @@ function manageList(key) {
   const m = modal(title, '<input type="text" class="filter" placeholder="Buscar…" aria-label="Buscar"><div class="taxo"></div>');
   const draw = () => {
     const q = norm($('.filter', m).value), works = DB.all(EDTAXO[key] ? 'edition' : 'work');
-    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${EDTAXO[key] ? uniq(works.filter(e => e[key] === v).map(e => e.workId)).length : works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap">${key === 'authors' || EDTAXO[key] ? '' : `<button type="button" class="btn small" data-addto="${esc(v)}" aria-label="Añadir ${esc(v)} a más libros" title="Añadir a más libros">＋</button>`}<button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">✎</button>${key === 'authors' || EDTAXO[key] ? '' : `<button type="button" class="btn small" data-mv="${esc(v)}" aria-label="Mover ${esc(v)} a otra categoría" title="Mover a otra categoría">⇄</button>`}<button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">🗑</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
+    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${EDTAXO[key] ? uniq(works.filter(e => e[key] === v).map(e => e.workId)).length : works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap">${key === 'authors' || EDTAXO[key] ? '' : `<button type="button" class="btn small" data-addto="${esc(v)}" aria-label="Añadir ${esc(v)} a más libros" title="Añadir a más libros">＋</button>`}<button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">${ICONS['✎'][0]}</button>${key === 'authors' || EDTAXO[key] ? '' : `<button type="button" class="btn small" data-mv="${esc(v)}" aria-label="Mover ${esc(v)} a otra categoría" title="Mover a otra categoría">⇄</button>`}<button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">${ICONS['🗑'][0]}</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
   };
   $('.filter', m).oninput = draw;
   m.addEventListener('click', e => {

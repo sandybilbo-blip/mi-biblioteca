@@ -1,6 +1,15 @@
 /* Componentes compartidos: portadas, estrellas, ventanas y formularios. */
 'use strict';
 const PALETTES = [['#947ca9', '#d6bfdc'], ['#8e9d9a', '#c8d7ce'], ['#bd8d91', '#ead0d0'], ['#7889a7', '#c8d2e5'], ['#b28b68', '#e4c9a7'], ['#8f7892', '#d9c8db']];
+/* Iconos de línea para los botones redondos. */
+const svg = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  '✎': [svg('<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>'), 'Editar'],
+  '🗑': [svg('<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/>'), 'Borrar'],
+  '‹': [svg('<path d="M14.5 6l-6 6 6 6"/>'), 'Anterior'],
+  '›': [svg('<path d="M9.5 6l6 6-6 6"/>'), 'Siguiente'],
+  '✕': [svg('<path d="M6 6l12 12M18 6L6 18"/>'), 'Cerrar']
+};
 function coverHTML(title, src, extra = '') {
   const p = PALETTES[[...String(title || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTES.length];
   return `<div class="cover" style="background:linear-gradient(145deg,${p[0]},${p[1]})"><span>${esc(title)}</span>${safeSrc(src) ? `<img src="${esc(src)}" alt="Portada de ${esc(title)}" loading="lazy" onerror="this.remove()">` : ''}${extra}</div>`;
@@ -29,7 +38,7 @@ function toast(msg) {
 }
 function modal(title, html, { onClose } = {}) {
   const back = document.createElement('div'); back.className = 'back';
-  back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="between"><h3>${esc(title)}</h3><button class="btn small" data-close aria-label="Cerrar">✕</button></div>${html}</div>`;
+  back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="between"><h3>${esc(title)}</h3><button class="btn small round" data-close aria-label="Cerrar">${ICONS['✕'][0]}</button></div>${html}</div>`;
   document.body.append(back);
   const close = () => { back.remove(); onClose?.(); };
   back.addEventListener('click', e => { if (e.target.closest('[data-close]')) close(); });
