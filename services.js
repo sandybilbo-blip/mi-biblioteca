@@ -60,6 +60,22 @@ async function searchCatalog(q) {
   const report = res.map((r, i) => `${names[i]}: ${r.status === 'fulfilled' ? r.value.length : /429|403/.test(r.reason?.message) ? (i ? 'no disponible' : store.get('googleKey', '') ? 'clave rechazada o sin cupo' : 'necesita tu clave gratuita (Perfil)') : 'sin respuesta'}`).join(' · ');
   return { results, report };
 }
+/* Separa los resultados que tienen todas las palabras buscadas (en título o autor) del resto. */
+function rankResults(q, results) {
+  if (isbnOf(q)) return { best: results, rest: [] };
+  const split = s => norm(s).split(/[^a-z0-9]+/).filter(Boolean);
+  const skip = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'de', 'del', 'al', 'a', 'y', 'e', 'o', 'en', 'the', 'of', 'and']);
+  const all = split(q), words = all.filter(w => !skip.has(w)), need = words.length ? words : all;
+  const phrase = all.join(' ');
+  const score = d => {
+    const title = split(d.title).join(' ');
+    return (title === phrase ? 8 : title.startsWith(phrase) ? 4 : 0) + (d.language === 'Español' || d.source === 'Apple Books' ? 2 : 0) + (d.cover ? 1 : 0);
+  };
+  const match = d => { const have = split(`${d.title} ${d.authors.join(' ')}`); return need.every(w => have.some(h => h.startsWith(w))); };
+  const sorted = results.map((d, i) => [d, score(d), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(x => x[0]);
+  return { best: sorted.filter(match), rest: sorted.filter(d => !match(d)) };
+}
+
 async function searchEditions(work) {
   let key = work.olKey;
   if (!key) {
