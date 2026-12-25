@@ -164,10 +164,11 @@ const editionLabel = e => e ? [e.language || 'Idioma sin indicar', e.publisher, 
 
 /* Total de libros de cada saga (opcional), aparte de los registrados. */
 const sagaId = name => 'saga-' + norm(name);
+const sagaRecord = name => DB.get(sagaId(name)) || { id: sagaId(name), type: 'saga', name, total: 0 };
 const sagaTotal = name => num(DB.get(sagaId(name))?.total);
 function setSagaTotal(name, total) {
   if (!name || (!num(total) && !DB.get(sagaId(name)))) return;
-  DB.put({ id: sagaId(name), type: 'saga', name, total: num(total) });
+  DB.put({ ...sagaRecord(name), name, total: num(total) });
 }
 /* ¿Se puede leer ya? Si lo tienes o lo has leído, sí; si no, manda la fecha y, sin ella, un año anterior al actual. */
 function isOut(w) {

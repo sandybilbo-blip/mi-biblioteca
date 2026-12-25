@@ -127,7 +127,7 @@ const Art = (() => {
     return { h: lines.length * lh, draw: y => lines.forEach((l, i) => write(c, l, W / 2, y + lh * (i + .5), size, o)) };
   };
   const eyebrow = (c, text) => line(c, text, 10, { color: ACCENT, spacing: 2 }, 1);
-  const note = (c, text) => text ? line(c, '“' + text.trim() + '”', 13, { serif: true, italic: true, width: 228, lh: 1.4 }, 10) : null;
+  const note = (c, text) => text ? line(c, '“' + text.trim() + '”', 10, { serif: true, italic: true, width: 230, lh: 1.4 }, 22) : null;
   const figures = (c, list) => ({ h: 34, draw: y => list.forEach(([value, label], i) => {
     const x = 14 + 242 / list.length * (i + .5);
     write(c, value, x, y + 11, 17, { bold: true, color: DEEP });
@@ -142,7 +142,7 @@ const Art = (() => {
   function grid(c, cells, maxW, height, width = 242, { labels = false } = {}) {
     let w = maxW, space, cols, lab;
     for (; ; w -= .5) {
-      space = w > 40 ? 6 : 3; lab = labels && w >= 34 ? 11 : 0;
+      space = Math.max(4, Math.min(8, w * .26)); lab = labels && w >= 34 ? 11 : 0;
       cols = Math.max(1, Math.floor((width + space) / (w + space)));
       if (w <= 6 || Math.ceil(cells.length / cols) * (w * 1.5 + lab + space) - space <= height) break;
     }
@@ -244,7 +244,7 @@ const Kinds = {
     return {
       title: '¡Terminado!', works: [w], comment: true,
       draw(c, s) {
-        const text = s.comment.trim(), cw = text ? 100 : 128, rating = ratingOf(w, r);
+        const text = s.comment.trim(), cw = !text ? 128 : text.length > 280 ? 84 : 100, rating = ratingOf(w, r);
         const book = s.book(w, r), huellas = (w.emotions || []).map(emoji).join(' ');
         const when = [r.start && r.finish && r.start !== r.finish ? shortDate(r.start) + ' – ' + shortDate(r.finish) : r.finish && shortDate(r.finish),
           e.format === 'Audiolibro' ? num(e.minutes) && hm(num(e.minutes)) : num(e.pages) && num(e.pages) + ' páginas'].filter(Boolean).join(' · ');
@@ -271,11 +271,11 @@ const Kinds = {
         // Debajo queda siempre un hueco: para el comentario o para escribir en la story.
         Art.stack(c, [
           Art.eyebrow(c, 'LEYENDO AHORA'), Art.gap(12),
-          { h: 150, draw: y => Art.cover(c, book, 85, y, 100, 150) }, Art.gap(10),
+          { h: text.length > 280 ? 126 : 150, draw: y => Art.cover(c, book, text.length > 280 ? 93 : 85, y, text.length > 280 ? 84 : 100, text.length > 280 ? 126 : 150) }, Art.gap(10),
           Art.line(c, book.hidden ? 'Lectura secreta' : w.title, 17, { serif: true }),
           !book.hidden && byline(w) ? Art.line(c, byline(w), 10, { color: Art.MUTED }, 1) : null,
           Art.gap(8), { h: 26, draw: y => { Art.bar(c, 75, y, 120, pct, 6); Art.write(c, Math.round(pct * 100) + ' %', Art.W / 2, y + 18, 10, { color: Art.MUTED }); } },
-          Art.gap(8), { h: 150, draw: y => { const n = Art.note(c, text); if (n) n.draw(y + Math.max(0, (150 - n.h) / 2)); } }
+          Art.gap(8), { h: Math.max(150, Art.note(c, text)?.h || 0), draw: y => { const n = Art.note(c, text); if (n) n.draw(y + Math.max(0, (150 - n.h) / 2)); } }
         ]);
       }
     };
@@ -342,7 +342,7 @@ const Kinds = {
               c.setLineDash([3, 2.5]); c.lineWidth = 1.2; c.strokeStyle = '#c4a8ee'; c.beginPath(); c.roundRect(cx, cy, cw, ch, cw / 10); c.stroke(); c.restore();
               if (cw >= 16) Art.write(c, '?', cx + cw / 2, cy + ch / 2, cw * .32, { color: '#a77fd0' });
             }
-          })), cells.length <= 4 ? 92 : cells.length <= 9 ? 68 : cells.length <= 16 ? 50 : cells.length <= 30 ? 38 : 32, note ? Math.max(90, 280 - note.h) : 280, 242, { labels: !!st.slots })
+          })), cells.length <= 4 ? 92 : cells.length <= 9 ? 68 : cells.length <= 16 ? 50 : cells.length <= 30 ? 38 : 32, note ? Math.max(90, 345 - note.h) : 345, 246, { labels: !!st.slots })
           : { h: 110, draw: y => { Art.write(c, thousands(st.done), Art.W / 2, y + 45, 56, { serif: true, color: Art.DEEP }); Art.write(c, 'de ' + thousands(st.target) + ' páginas', Art.W / 2, y + 90, 13, { color: Art.MUTED }); } };
         Art.stack(c, [
           Art.eyebrow(c, head), Art.gap(4),
@@ -493,7 +493,7 @@ function shareImage(kind, id) {
     active.length > 1 ? `<label>¿Sobre qué lectura?<select data-reading>${active.map(r => `<option value="${r.id}"${r.id === id ? ' selected' : ''}>${esc(DB.get(r.workId).title)}</option>`).join('')}</select></label>` : '',
     spec.year ? `<div class="chips pages">${[[1, 'Cifras'], [2, 'Favoritos'], [3, 'Perfil lector']].map(([n, t]) => `<button type="button" class="chip${n === 1 ? ' on' : ''}" data-page="${n}">${n} · ${t}</button>`).join('')}</div>
       <label data-best hidden>Libro del año<select>${spec.ranked.filter(w => !hiddenWork(w)).slice(0, 15).map(w => `<option value="${w.id}">${esc(w.title)}</option>`).join('')}</select></label>` : '',
-    spec.comment ? `<label>Tu comentario (opcional) · <span data-count>0</span>/220<textarea rows="3" maxlength="220" placeholder="Qué te está pareciendo, tu opinión…"></textarea></label>` : ''
+    spec.comment ? `<label>Tu comentario (opcional) · <span data-count>0</span>/500<textarea rows="3" maxlength="500" placeholder="Qué te está pareciendo, tu opinión…"></textarea></label>` : ''
   ].join('');
   const m = modal('Crear imagen', `<div class="shareform">${controls}</div><canvas width="1080" height="1920" role="img" aria-label="Vista previa de la imagen"></canvas><p class="tiny muted" data-status aria-live="polite">Preparando…</p><details class="sharehide"><summary>Elegir qué sale</summary><div></div></details><div class="actions">${navigator.canShare ? '<button type="button" class="btn" data-send>Compartir</button>' : ''}<button type="button" class="btn primary" data-download>⬇ Descargar</button></div>`);
   $('.modal', m).classList.add('sharemodal');

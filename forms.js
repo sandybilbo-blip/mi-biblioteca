@@ -41,9 +41,10 @@ function collabChoice(m, place, initial, onChange) {
 }
 const askCollab = m => { if (m.collabAnswer() !== null) return true; toast('Indica si es una colaboración (Sí o No).'); return false; };
 /* Opciones de posesión según la respuesta. full: en un ejemplar caben todos los estados. keep: el valor que ya tenía. */
-function stateOptions(sel, digital, answer, { full = false, keep, reset = false } = {}) {
+function stateOptions(sel, digital, answer, { full = false, keep, reset = false, ebook = false } = {}) {
   sel.all ||= [...sel.options].map(o => [o.value, o.text]);
-  const fallback = answer && digital ? 'Colaboración' : 'En propiedad';
+  // Un ebook que no es colaboración no crea ejemplar salvo que se elija.
+  const fallback = answer && digital ? 'Colaboración' : ebook && !full && answer === false ? '' : 'En propiedad';
   const fits = v => v === keep || (answer ? (digital ? v === 'Colaboración' : full ? v !== 'Colaboración' : v === 'En propiedad') : v !== 'Colaboración');
   const current = reset ? fallback : sel.value;
   sel.innerHTML = sel.all.filter(([v]) => fits(v)).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
@@ -92,8 +93,14 @@ function collabState(c) {
   const read = DB.where('reading', 'workId', c.workId).map(r => r.status);
   return read.includes('Leído') ? 'Falta reseña' : read.includes('Leyendo') ? 'Leyendo' : 'Por leer';
 }
+/* Sin fecha de publicación o con fecha futura (un año ya pasado cuenta como publicado). */
+function collabUnpublished(c) {
+  const w = DB.get(c.workId), e = DB.get(c.editionId), main = w && mainEdition(w);
+  const date = e?.published || main?.published, year = num(e?.year || main?.year);
+  return date ? date > today() : !(year && year < num(today().slice(0, 4)));
+}
 function collabLate(c) {
-  if (collabState(c) === 'Completada' || !c.bought) return false;
+  if (collabState(c) === 'Completada' || !c.bought || collabUnpublished(c)) return false;
   const d = new Date(today() + 'T12:00:00'); d.setMonth(d.getMonth() - 2);
   return c.bought <= d.toISOString().slice(0, 10);
 }
@@ -272,7 +279,7 @@ function addBook(preset = {}) {
     wrap('copyTags').hidden = none;
     const opt = m.querySelector('.optrow'); if (opt) opt.hidden = none;
   };
-  const states = reset => { stateOptions(el('own'), isDigital({ format: el('format').value }), m.collabAnswer(), { reset }); toggle(); };
+  const states = reset => { stateOptions(el('own'), isDigital({ format: el('format').value }), m.collabAnswer(), { reset, ebook: el('format').value === FORMATS[1] }); toggle(); };
   collabChoice(m, w => besideFormat(wrap('format'), w), preset.own === 'Colaboración' ? true : null, states);
   el('format').addEventListener('change', () => states(true));
   const tagsWrap = m.querySelector('[name=copyTags]').closest('label');
@@ -381,7 +388,7 @@ function editEdition(w, e) {
     // La encuadernación también es un dato de la edición, haya ejemplar o no.
     m.querySelector('[name=binding]').closest('label').hidden = digital;
   };
-  const states = reset => { if (!e) stateOptions(m.querySelector('[name=own]'), isDigital({ format: format.value }), m.collabAnswer(), { reset }); byFormat(); };
+  const states = reset => { if (!e) stateOptions(m.querySelector('[name=own]'), isDigital({ format: format.value }), m.collabAnswer(), { reset, ebook: format.value === FORMATS[1] }); byFormat(); };
   if (!e) {
     collabChoice(m, w => besideFormat(format.closest('label'), w), null, states);
     m.querySelector('[name=own]').addEventListener('change', byFormat);
@@ -512,15 +519,32 @@ function sameDaySession(id) {
 /* Una sola valoración: la primera lectura fija la del libro; en relecturas se pregunta. */
 function rateReading(readingId, previous) {
   const r = DB.get(readingId), w = r && DB.get(r.workId), rating = num(r?.rating);
+  if (w) askSagaEnd(readingId);
   if (!w || !rating || rating === previous) return;
   const current = num(w.rating);
   if (current === rating) return;
   const reread = readingsOf(w).some(x => x.id !== r.id && (x.status === 'Leído' || num(x.rating)));
   if (!current || !reread || confirm(`Antes le diste ${starsText(current)} y ahora ${starsText(rating)}.\n\n¿Cambio la valoración general del libro?`)) DB.put({ ...w, rating, ratingCleared: false });
 }
+/* Al acabar el último libro de una saga, pregunta si la saga termina ahí (cuando no hay otra ventana abierta). */
+function askSagaEnd(readingId) {
+  if (DB.get(readingId)?.status !== 'Leído') return;
+  const wait = () => {
+    if ($('.back')) return setTimeout(wait, 400);
+    const w = DB.get(DB.get(readingId)?.workId); if (!w?.saga) return;
+    const key = norm(w.saga), info = sagaInfo(key), saved = sagaRecord(info.name);
+    if (info.state !== 'uptodate' || info.read < info.total || saved.asked === info.total) return;
+    const m = modal('¿La saga termina aquí?', `<p>Has leído todo lo que tienes de <b>${esc(info.name)}</b>.</p><div class="actions"><button type="button" class="btn" data-no>Aún no / No lo sé</button><button type="button" class="btn primary" data-yes>Sí, está terminada</button></div>`);
+    const answer = yes => { DB.put({ ...sagaRecord(info.name), asked: info.total, ...(yes ? { closed: info.total } : {}) }); m.close(); App.refresh(); if (yes) setTimeout(() => showSaga(key)); };
+    $('[data-no]', m).onclick = () => answer(false);
+    $('[data-yes]', m).onclick = () => answer(true);
+  };
+  setTimeout(wait, 700);
+}
 /* Al terminar un libro: invita a valorarlo, sin obligar. */
 function celebrate(readingId) {
   const r = DB.get(readingId), w = r && DB.get(r.workId); if (!w) return;
+  askSagaEnd(readingId);
   const m = formModal('¡Libro terminado! 🎉', [['rating', 'Mi valoración', 'rate'], ['review', 'Mis impresiones', 'textarea', { rows: 5 }]], { rating: r.rating, review: r.review }, v => {
     const previous = num(DB.get(readingId).rating);
     DB.put({ ...DB.get(readingId), rating: v.rating, review: v.review });
@@ -618,6 +642,11 @@ function showSaga(key) {
   const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { bare: false, labels: true, footer: completeSaga(key) ? `<div class="actions center">${shareBtn('saga', key, ' Crear imagen')}</div>` : '' });
   $('.modal', m).classList.add('sagamodal');
   $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">' + ICONS['✎'][0] + '</button>');
+  const info = sagaInfo(key), done = info.closed, dropped = info.dropped;
+  $('h3', m).insertAdjacentHTML('beforeend', `<button type="button" class="pencil sclose${done ? ' on' : ''}" aria-pressed="${done}" aria-label="Saga terminada" title="${done ? 'Desmarcar como terminada' : 'Marcar como terminada'}">✓</button><button type="button" class="pencil sdrop${dropped ? ' on' : ''}" aria-pressed="${dropped}" aria-label="Saga abandonada" title="${dropped ? 'Volver a seguirla' : 'Abandonar la saga'}">✕</button>`);
+  const mark = (change, text) => { DB.put({ ...sagaRecord(name), ...change }); m.close(); toast(text); App.refresh(); setTimeout(() => showSaga(key)); };
+  $('.sclose', m).onclick = () => mark(done ? { closed: 0 } : { closed: info.total, dropped: false }, done ? 'Ya no está marcada como terminada.' : info.read >= info.total ? 'Saga terminada 🎉' : 'Marcada: saldrá terminada cuando la leas entera.');
+  $('.sdrop', m).onclick = () => mark({ dropped: !dropped }, dropped ? 'Vuelves a seguir la saga.' : 'Saga abandonada.');
   $('.pencil', m).onclick = () => $('.modal', formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { required: true }], ['total', 'N.º libros', 'number']], { name, total: sagaTotal(name) || '' }, v => {
     if (!v.name) { toast('Escribe el nombre de la saga.'); return false; }
     const next = norm(v.name), other = next !== key && sagaBooks(next);
@@ -630,7 +659,8 @@ function showSaga(key) {
 function renameSaga(old, name, total) {
   const key = norm(old), next = norm(name);
   for (const w of sagaBooks(key)) if (w.saga !== name) DB.put({ ...w, saga: name });
-  if (next !== key && DB.get(sagaId(old))) DB.remove(sagaId(old));
+  const kept = DB.get(sagaId(old));
+  if (next !== key && kept) { DB.remove(sagaId(old)); DB.put({ ...sagaRecord(name), name, closed: kept.closed, dropped: kept.dropped, asked: kept.asked }); }
   setSagaTotal(name, total);
   for (const type of ['collection', 'goal']) for (const c of DB.all(type)) {
     if (c.field === 'saga' && norm(c.value) === key && c.value !== name) DB.put({ ...c, value: name });

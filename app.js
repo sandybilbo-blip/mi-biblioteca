@@ -64,6 +64,10 @@ const ACTIONS = {
   add: () => addBook(),
   share: (id, el) => { const [kind, ...rest] = id.split('|'); if (kind === 'saga') el.closest('.back')?.close(); shareImage(kind, rest.join('|')); },
   'streak-toggle': () => { store.set('streakOpen', !store.get('streakOpen', true)); App.refresh(); },
+  'saga-review': () => {
+    for (const box of $$('[data-closed]')) if (box.checked) { const x = sagaInfo(box.dataset.closed); DB.put({ ...sagaRecord(x.name), closed: x.total, dropped: false }); }
+    DB.put({ id: 'pref-sagareview', type: 'pref' }); App.refresh();
+  },
   heat: id => { Object.assign(diary, { month: id.slice(0, 7), day: id }); location.hash = '#/diario'; },
   'pick-next': () => pickNext(),
   'go-lib': status => { Object.assign(lib, { q: '', status, format: '', language: '', genre: '', location: '' }); location.hash = '#/biblioteca'; },

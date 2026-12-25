@@ -488,7 +488,7 @@ header .nav a.on span{display:inline;white-space:nowrap}
 .sday.done{cursor:pointer}.sday.done i{border:0;background:linear-gradient(135deg,var(--s1),var(--s2))}.sday svg{width:21px;height:21px;fill:var(--si)}
 .sday.now{font-weight:700}.sday.now:not(.done) i{border:3px dashed #a77fd0}
 .smini{display:flex;align-items:flex-start;gap:8px}.smini .sdays{flex:1;padding-top:0}.streak.closed{padding-top:10px;padding-bottom:8px}
-.donut{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.donut svg{width:118px;height:118px;flex:none}.donut circle{fill:none;stroke-width:17}.donut text{text-anchor:middle;font:700 16px var(--serif);fill:var(--purple-d)}
+.donut{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.donut svg{width:118px;height:118px;flex:none}.donut circle{fill:none;stroke-width:17}
 .donut>div{flex:1;min-width:130px;display:flex;flex-direction:column}
 button.leg{display:flex;align-items:center;gap:7px;border:0;background:none;padding:3px 0;text-align:left;font-size:13px;color:inherit;cursor:pointer}.leg i{width:10px;height:10px;border-radius:50%;flex:none}.leg span{flex:1;min-width:0}
 .cols>*{min-width:0}
@@ -510,3 +510,22 @@ button.leg{display:flex;align-items:center;gap:7px;border:0;background:none;padd
 .modal.sharemodal .actions{position:sticky;bottom:-22px;background:#e9ddf7;margin:8px -4px -22px;padding:10px 4px 16px}
 @media(max-width:600px){.modal.sharemodal .actions{bottom:-17px;margin-bottom:-17px}}
 .hbar>*{min-width:0;overflow-wrap:anywhere}
+
+/* v11.11 */
+.streak.closed{padding-top:12px;padding-bottom:12px}
+.statusrow{align-items:center}
+.late.soon{background:#e6eefb;color:#3f5f99}
+.donut{display:block}.donut svg{display:block;width:100%;max-width:460px;height:auto;margin:6px auto 0;overflow:visible}
+.donut circle{stroke-width:23}.donut polyline{fill:none;stroke-width:1.5}
+.donut text{font:400 13px system-ui,sans-serif;fill:var(--muted)}
+.donut text.total{text-anchor:middle;font:700 20px var(--serif);fill:var(--purple-d)}
+.donut tspan.n{font-weight:700;fill:var(--ink)}
+.donut .dlabel{cursor:pointer}.donut .dlabel rect{fill:transparent}.donut .dlabel:focus-visible rect{fill:#8062a41a}
+.saga .state.dropped i,.state.dropped i{background:#a9a4b3}
+.sagamodal .pencil{font-size:15px;line-height:1;vertical-align:middle}
+.sagamodal .sclose{color:#2f9e76}.sagamodal .sclose.on{background:#2f9e76;color:#fff}
+.sagamodal .sdrop{color:#c0566b}.sagamodal .sdrop.on{background:#c0566b;color:#fff}
+.reviewlist{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto}.reviewlist label{flex-wrap:nowrap;margin:0}
+a.slot{text-decoration:none}
+.donut circle,.donut path{fill:none;stroke-width:23}
+@media(max-width:600px){.donut text{font-size:14.5px}}
