@@ -56,7 +56,7 @@ addEventListener('resize', fitRecent);
 const ACTIONS = {
   add: () => addBook(),
   'pick-next': () => pickNext(),
-  'go-lib': status => { Object.assign(lib, { q: '', status, format: '', language: '', genre: '', location: '' }); location.hash = '#/biblioteca'; },
+  'go-lib': status => { libOpen = true; Object.assign(lib, { q: '', status, format: '', language: '', genre: '', location: '' }); location.hash = '#/biblioteca'; },
   'months-toggle': () => { store.set('monthsOpen', !store.get('monthsOpen', true)); App.refresh(); },
   'home-year': step => { home.year = String(+home.year + +step); App.refresh(); },
   'reading-session': id => { const r = DB.get(id); addSession(DB.get(r.workId), { readingId: id }); },
@@ -108,6 +108,14 @@ const ACTIONS = {
   'edit-goal': id => editGoal(DB.get(id)),
   slot: id => pickSlot(id),
   'toggle-goal': id => { const open = store.get('openGoals', []); store.set('openGoals', open.includes(id) ? open.filter(x => x !== id) : [...open, id]); App.refresh(); },
+  'lib-filters': () => { libOpen = !libOpen; App.refresh(); },
+  'archive-toggle': () => { store.set('archOpen', !store.get('archOpen', false)); App.refresh(); },
+  time: id => { const [k, v] = id.split(':'); reading_[k] = v; App.refresh(); },
+  'time-step': step => {
+    if (reading_.by === 'months') reading_.year = String(+reading_.year + +step);
+    else { const [y, m] = reading_.month.split('-').map(Number); reading_.month = today(new Date(y, m - 1 + +step, 1)).slice(0, 7); }
+    App.refresh();
+  },
   'collab-view': id => { store.set('collabView', id); App.refresh(); },
   'del-goal': id => confirmDo('¿Eliminar este objetivo?', () => DB.remove(id)),
   month: step => { const [y, m] = diary.month.split('-').map(Number); diary.month = today(new Date(y, m - 1 + +step, 1)).slice(0, 7); diary.day = ''; App.refresh(); },

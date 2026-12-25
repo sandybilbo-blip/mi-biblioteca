@@ -7,7 +7,7 @@ const bought = v => Object.fromEntries(buyFields.map(([k]) => [k, v.own === 'En 
 const editionFields = () => [
   ['title', 'Título de esta edición (si cambia)', 'text', { full: true }],
   ['format', 'Formato', 'select', { options: FORMATS }],
-  ['language', 'Idioma', 'picker', { single: true, suggest: ['Español', 'Inglés', 'Euskera', 'Catalán', 'Gallego', 'Francés', ...allOf('edition', 'language')] }],
+  ['language', 'Idioma', 'picker', { single: true, suggest: allOf('edition', 'language') }],
   ['publisher', 'Editorial', 'picker', { single: true, suggest: allOf('edition', 'publisher') }],
   ['published', 'Fecha de publicación', 'date'], ['year', 'Año (si no sabes el día)', 'number'], ['pages', 'Páginas', 'number'], ['minutes', 'Duración en minutos (audiolibro)', 'number'],
   ['isbn', 'ISBN'], ['binding', 'Encuadernación / plataforma', 'text', { suggest: ['Tapa dura', 'Tapa blanda', 'Bolsillo', 'Kindle', 'Kobo', 'Audible', 'Storytel'] }],
@@ -409,14 +409,17 @@ function showShelf(kind) {
     : DB.all('reading').filter(r => r.status === 'Leyendo' && DB.get(r.workId)).reverse().map(r => ({ w: DB.get(r.workId), cover: coverOfReading(r) }));
   const m = shelfModal(kind === 'next' ? 'Próxima' : 'Actual', items, {
     empty: kind === 'next' ? 'Todavía no has elegido tus próximas lecturas.' : 'No estás leyendo nada ahora.',
+    bare: true,
     footer: kind === 'next' ? '<div class="actions"><button class="btn small" data-edit>✎ Editar</button></div>' : ''
   });
   m.addEventListener('click', e => { if (e.target.closest('[data-edit]')) { m.close(); pickNext(); } });
 }
 /* Una fila de portadas centrada; la ventana mide lo justo y, si hay muchas, se desliza. */
-function shelfModal(title, items, { empty = '', footer = '', count = true } = {}) {
-  const m = modal(title, `${count ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><button type="button" class="arrow" data-slide="-1" aria-label="Anteriores">‹</button><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}<small>${esc(x.label || x.w.title)}</small></a>`).join('')}</div></div><button type="button" class="arrow" data-slide="1" aria-label="Siguientes">›</button></div>` : `<p class="muted">${empty}</p>`}${footer}`);
-  $('.modal', m).classList.add('fit');
+function shelfModal(title, items, { empty = '', footer = '', count = true, bare = false } = {}) {
+  const m = modal(title, `${count && !bare ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><button type="button" class="arrow" data-slide="-1" aria-label="Anteriores">‹</button><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}<small>${esc(x.label || x.w.title)}</small></a>`).join('')}</div></div><button type="button" class="arrow" data-slide="1" aria-label="Siguientes">›</button></div>` : `<p class="muted">${empty}</p>`}${footer}`);
+  const box = $('.modal', m);
+  box.classList.add('fit'); if (bare) box.classList.add('bare');
+  box.style.setProperty('--n', Math.min(3, Math.max(1, items.length)));
   const track = $('.track', m);
   if (track) {
     const check = () => $$('.arrow', m).forEach(a => a.hidden = track.scrollWidth <= track.clientWidth + 2);
@@ -615,7 +618,7 @@ function manageList(key) {
   const m = modal(title, '<input type="text" class="filter" placeholder="Buscar…" aria-label="Buscar"><div class="taxo"></div>');
   const draw = () => {
     const q = norm($('.filter', m).value), works = DB.all(EDTAXO[key] ? 'edition' : 'work');
-    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${EDTAXO[key] ? uniq(works.filter(e => e[key] === v).map(e => e.workId)).length : works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap"><button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">✎</button>${key === 'authors' || EDTAXO[key] ? '' : `<button type="button" class="btn small" data-mv="${esc(v)}" aria-label="Mover ${esc(v)} a otra categoría" title="Mover a otra categoría">⇄</button>`}<button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">🗑</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
+    $('.taxo', m).innerHTML = taxoValues(key).filter(v => norm(v).includes(q)).map(v => `<div class="between"><span>${esc(v)} <small class="muted">· ${EDTAXO[key] ? uniq(works.filter(e => e[key] === v).map(e => e.workId)).length : works.filter(w => (w[key] || []).includes(v)).length}</small></span><span class="row" style="flex-wrap:nowrap">${key === 'authors' || EDTAXO[key] ? '' : `<button type="button" class="btn small" data-addto="${esc(v)}" aria-label="Añadir ${esc(v)} a más libros" title="Añadir a más libros">＋</button>`}<button type="button" class="btn small" data-ren="${esc(v)}" aria-label="Cambiar ${esc(v)}">✎</button>${key === 'authors' || EDTAXO[key] ? '' : `<button type="button" class="btn small" data-mv="${esc(v)}" aria-label="Mover ${esc(v)} a otra categoría" title="Mover a otra categoría">⇄</button>`}<button type="button" class="btn small danger" data-rm="${esc(v)}" aria-label="Borrar ${esc(v)}">🗑</button></span></div>`).join('') || '<p class="muted small">No hay nada que mostrar.</p>';
   };
   $('.filter', m).oninput = draw;
   m.addEventListener('click', e => {
@@ -627,6 +630,8 @@ function manageList(key) {
         replaceValue(key, old, v.to); toast('Cambiado en todos los libros'); draw(); App.refresh();
       });
     }
+    const add = e.target.closest('[data-addto]');
+    if (add) addToBooks(key, add.dataset.addto, draw);
     const mv = e.target.closest('[data-mv]');
     if (mv) {
       const v = mv.dataset.mv;
@@ -637,6 +642,26 @@ function manageList(key) {
     if (rm && confirm(`¿Quitar «${rm.dataset.rm}» de todos los libros? Los libros no se borran.`)) { replaceValue(key, rm.dataset.rm, ''); draw(); App.refresh(); }
   });
   draw();
+}
+function addToBooks(key, value, done) {
+  const one = key === 'settings', chosen = new Set();
+  const works = DB.all('work').filter(w => !(w[key] || []).some(x => norm(x) === norm(value))).sort((a, b) => a.title.localeCompare(b.title, 'es'));
+  const m = modal(`Añadir «${value}»`, `<p class="small muted">Marca los libros a los que quieras ponérselo.${one ? ' Los que ya tienen otra ambientación la cambiarán por esta.' : ''}</p><input placeholder="Buscar título, autor o saga…" aria-label="Buscar libro"><div class="covergrid"></div><div class="actions"><button type="button" class="btn primary" data-save disabled>Añadir</button></div>`);
+  const grid = $('.covergrid', m), save = $('[data-save]', m);
+  const draw = q => grid.innerHTML = works.filter(w => norm([w.title, authorsText(w), w.saga].join(' ')).includes(norm(q))).map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small>${one && w.settings?.length ? `<small class="has">Tiene: ${esc(w.settings.join(', '))}</small>` : ''}</label>`).join('') || '<p class="muted">No hay libros que mostrar.</p>';
+  $('input', m).oninput = e => draw(e.target.value);
+  grid.onchange = e => {
+    e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);
+    save.disabled = !chosen.size; save.textContent = chosen.size ? `Añadir a ${chosen.size} ${chosen.size === 1 ? 'libro' : 'libros'}` : 'Añadir';
+  };
+  save.onclick = () => {
+    const picked = [...chosen].map(id => DB.get(id));
+    const replaced = one ? picked.filter(w => w.settings?.length).length : 0;
+    if (replaced && !confirm(`${replaced} ${replaced === 1 ? 'libro ya tiene otra ambientación' : 'libros ya tienen otra ambientación'}. ¿La cambio por «${value}»?`)) return;
+    picked.forEach(w => DB.put({ ...w, [key]: one ? [value] : [...(w[key] || []), value] }));
+    m.close(); toast(`Añadido a ${picked.length} ${picked.length === 1 ? 'libro' : 'libros'}`); done(); App.refresh();
+  };
+  draw('');
 }
 function moveValue(from, to, value) {
   renameChallengeItem(from, value, to, value);
