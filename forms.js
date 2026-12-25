@@ -521,11 +521,15 @@ function rateReading(readingId, previous) {
 /* Al terminar un libro: invita a valorarlo, sin obligar. */
 function celebrate(readingId) {
   const r = DB.get(readingId), w = r && DB.get(r.workId); if (!w) return;
-  formModal('¡Libro terminado! 🎉', [['rating', 'Mi valoración', 'rate'], ['review', 'Mis impresiones', 'textarea', { rows: 5 }]], { rating: r.rating, review: r.review }, v => {
+  const m = formModal('¡Libro terminado! 🎉', [['rating', 'Mi valoración', 'rate'], ['review', 'Mis impresiones', 'textarea', { rows: 5 }]], { rating: r.rating, review: r.review }, v => {
     const previous = num(DB.get(readingId).rating);
     DB.put({ ...DB.get(readingId), rating: v.rating, review: v.review });
     rateReading(readingId, previous);
   }, { before: `<p class="muted">${esc(w.title)}</p>`, save: 'Guardar valoración' });
+  // Guarda la valoración y abre la imagen para compartir.
+  const image = document.createElement('button'); image.type = 'button'; image.className = 'btn share'; image.innerHTML = SHARE_ICON + ' Crear imagen';
+  image.onclick = () => { $('form', m).requestSubmit(); shareImage('finished', readingId); };
+  $('.actions', m).prepend(image);
 }
 function addSession(w, preset = {}) {
   const all = readingsOf(w), active = all.filter(r => r.status === 'Leyendo' || r.status === 'En pausa');
@@ -611,7 +615,7 @@ function shelfModal(title, items, { empty = '', footer = '', count = false, bare
 function showSaga(key) {
   const books = sagaBooks(key); if (!books.length) return;
   const name = books[0].saga;
-  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { bare: false, labels: true });
+  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { bare: false, labels: true, footer: completeSaga(key) ? `<div class="actions center">${shareBtn('saga', key, ' Crear imagen')}</div>` : '' });
   $('.modal', m).classList.add('sagamodal');
   $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">' + ICONS['✎'][0] + '</button>');
   $('.pencil', m).onclick = () => $('.modal', formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { required: true }], ['total', 'N.º libros', 'number']], { name, total: sagaTotal(name) || '' }, v => {

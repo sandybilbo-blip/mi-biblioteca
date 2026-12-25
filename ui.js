@@ -63,14 +63,15 @@ function fieldHTML([key, label, type = 'text', opts = {}], v) {
   return `<label${full}>${label}<input name="${key}" type="${type}" value="${esc(v)}"${dl ? ` list="dl-${key}"` : ''}${opts.required ? ' required' : ''}${type === 'number' ? ' min="0" step="any"' : ''} placeholder="${esc(opts.placeholder || '')}">${dl}</label>`;
 }
 /* Elegir de lo que ya existe (uno o varios) o crear uno nuevo. Guarda texto separado por comas. */
-function initPicker(box, suggestions) {
+function initPicker(box, suggestions, { comma = true } = {}) {
+  const sep = comma ? ', ' : '\u001f', split = s => comma ? list(s) : uniq(String(s || '').split(sep).map(x => x.trim()));
   const single = box.hasAttribute('data-single'), one = box.hasAttribute('data-one'), hidden = $('input[type=hidden]', box), q = $('.pick-q', box);
   const all = () => [...new Map(suggestions.filter(Boolean).map(s => [norm(s), String(s).trim()])).values()].sort((a, b) => a.localeCompare(b, 'es'));
-  const values = () => single ? [hidden.value.trim()].filter(Boolean) : list(hidden.value);
+  const values = () => single ? [hidden.value.trim()].filter(Boolean) : split(hidden.value);
   const canon = s => all().find(o => norm(o) === norm(s)) || s.trim();
-  const write = next => { hidden.value = uniq(next).join(', '); draw(); hidden.dispatchEvent(new Event('change', { bubbles: true })); };
+  const write = next => { hidden.value = uniq(next).join(sep); draw(); hidden.dispatchEvent(new Event('change', { bubbles: true })); };
   const add = text => {
-    const parts = (single ? [text] : list(text)).map(canon).filter(Boolean); if (!parts.length) return;
+    const parts = (single ? [text] : split(text)).map(canon).filter(Boolean); if (!parts.length) return;
     q.value = ''; write(single || one ? [parts[0]] : [...values(), ...parts]);
   };
   const drop = $('.droplist', box);
@@ -84,7 +85,20 @@ function initPicker(box, suggestions) {
     const create = $('.pick-new', box);
     create.hidden = !text || all().some(o => norm(o) === norm(text)) || has.has(norm(text));
     create.textContent = `＋ Crear «${text}»`;
+    at = -1;
   };
+  /* Flechas arriba y abajo para moverse por las opciones; Intro elige la marcada. */
+  let at = -1;
+  const choosable = () => [...$$('.options button', box), $('.pick-new', box)].filter(b => !b.hidden);
+  const move = step => {
+    if (drop.hidden) { draw(); open(true); }
+    const items = choosable(); if (!items.length) return;
+    at = at < 0 && step < 0 ? items.length - 1 : (at + step + items.length) % items.length;
+    items.forEach((b, i) => b.classList.toggle('cursor', i === at));
+    items[at].scrollIntoView({ block: 'nearest' });
+  };
+  /* Tras elegir: en las de un valor se cierra; en las de varios, la lista se esconde y el cursor se queda. */
+  const chosenOne = () => { open(false); if (!single && !one) { if (document.activeElement !== q) q.focus(); open(false); } };
   box.addEventListener('pointerdown', e => { if (e.target !== q && !e.target.closest('.flabel')) e.preventDefault(); });
   box.addEventListener('click', e => {
     const on = e.target.closest('[data-on]'), off = e.target.closest('[data-off]');
@@ -93,20 +107,27 @@ function initPicker(box, suggestions) {
     else if (e.target.closest('.pick-new')) add(q.value);
     else if (e.target.closest('.pickbox')) { q.focus(); return open(true); }
     else return;
-    if (single || one) open(false);
+    chosenOne();
   });
   q.addEventListener('focus', () => { draw(); open(true); });
   q.addEventListener('input', () => { draw(); open(true); });
   q.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); add(q.value); if (single || one) open(false); }
-    if (e.key === 'Escape') open(false);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      const marked = !drop.hidden && choosable()[at];
+      if (marked) add(marked.dataset.on ?? q.value); else if (q.value.trim()) add(q.value); else return;
+      chosenOne();
+    }
+    else if (e.key === 'Escape' && !drop.hidden) { e.stopPropagation(); open(false); }
   });
   // Se cierra al pulsar fuera (después del clic, para que la pantalla no se mueva a mitad).
   const outside = e => { if (!box.isConnected) document.removeEventListener('click', outside, true); else if (!box.contains(e.target)) open(false); };
   document.addEventListener('click', outside, true);
   q.addEventListener('keydown', e => { if (e.key === 'Tab') open(false); });
+  box.values = values;
   box.commit = () => add(q.value);
-  box.set = text => write(single ? [canon(text)] : list(text).slice(0, one ? 1 : undefined).map(canon));
+  box.set = text => write(single ? [canon(text)] : split(text).slice(0, one ? 1 : undefined).map(canon));
   draw();
 }
 function readForm(form, fields) {

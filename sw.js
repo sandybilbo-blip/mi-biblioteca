@@ -1,6 +1,6 @@
 /* Permite abrir la app sin conexión. Primero intenta la red, así las actualizaciones llegan solas. */
-const CACHE = 'mb-v11.9';
-const FILES = ['./', 'index.html', 'styles.css', 'core.js', 'services.js', 'ui.js', 'forms.js', 'views.js', 'app.js', 'zxing.min.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'kalam.woff2'];
+const CACHE = 'mb-v11.10';
+const FILES = ['./', 'index.html', 'styles.css', 'core.js', 'services.js', 'ui.js', 'forms.js', 'views.js', 'share.js', 'app.js', 'zxing.min.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'kalam.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('mb-') && x !== CACHE && x !== 'mb-covers-2').map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

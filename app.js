@@ -41,9 +41,15 @@ const App = {
     const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
     $('#rateBtn').hidden = section !== 'biblioteca' || page === 'libro';
-    Trail.apply(); fitRecent(); scrollTo(0, y); Timer.draw();
+    Trail.apply(); fitRecent(); scrollTo(0, y); Timer.draw(); bindHidePanel(); showToday();
   }
 };
+
+/* La tira de la racha se coloca para que se vea hoy. */
+function showToday() {
+  const strip = document.querySelector('.sdays'), now = strip?.querySelector('.now');
+  if (now) strip.scrollLeft = now.offsetLeft - strip.offsetLeft - strip.clientWidth + now.offsetWidth * 2.4;
+}
 
 /* «Añadidos recientemente»: una sola fila con los libros que quepan. */
 function fitRecent() {
@@ -56,6 +62,9 @@ addEventListener('resize', fitRecent);
 
 const ACTIONS = {
   add: () => addBook(),
+  share: (id, el) => { const [kind, ...rest] = id.split('|'); if (kind === 'saga') el.closest('.back')?.close(); shareImage(kind, rest.join('|')); },
+  'streak-toggle': () => { store.set('streakOpen', !store.get('streakOpen', true)); App.refresh(); },
+  heat: id => { Object.assign(diary, { month: id.slice(0, 7), day: id }); location.hash = '#/diario'; },
   'pick-next': () => pickNext(),
   'go-lib': status => { Object.assign(lib, { q: '', status, format: '', language: '', genre: '', location: '' }); location.hash = '#/biblioteca'; },
   'months-toggle': () => { store.set('monthsOpen', !store.get('monthsOpen', true)); App.refresh(); },
