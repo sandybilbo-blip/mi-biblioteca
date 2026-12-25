@@ -3,12 +3,12 @@
 /* Camino recorrido: el enlace «←» vuelve a la pantalla de la que vienes. */
 const Trail = {
   stack: [],
-  names: { inicio: 'Inicio', biblioteca: 'Biblioteca', diario: 'Diario', estadisticas: 'Estadísticas', perfil: 'Perfil', retos: 'Retos', autores: 'Autores', sagas: 'Sagas', colecciones: 'Colecciones', colaboraciones: 'Colaboraciones', novedades: 'Novedades' },
+  names: { inicio: 'Inicio', biblioteca: 'Biblioteca', diario: 'Diario', estadisticas: 'Estadísticas', perfil: 'Perfil', retos: 'Retos', autores: 'Autores', sagas: 'Sagas', colecciones: 'Listas', colaboraciones: 'Colabs', novedades: 'Novedades' },
   label(hash) {
     const [page, a] = hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch { return p; } });
     if (page === 'libro') return DB.get(a)?.title;
     if (page === 'autores' && a) return a;
-    if (page === 'colecciones' && a) return DB.get(a)?.name || 'Colecciones';
+    if (page === 'colecciones' && a) return DB.get(a)?.name || 'Listas';
     return this.names[page || 'inicio'];
   },
   visit(hash) {
@@ -40,6 +40,7 @@ const App = {
     $('#view').innerHTML = V[page](a, b);
     const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
+    $('#rateBtn').hidden = section !== 'biblioteca' || page === 'libro';
     Trail.apply(); fitRecent(); scrollTo(0, y); Timer.draw();
   }
 };
@@ -56,7 +57,7 @@ addEventListener('resize', fitRecent);
 const ACTIONS = {
   add: () => addBook(),
   'pick-next': () => pickNext(),
-  'go-lib': status => { libOpen = true; Object.assign(lib, { q: '', status, format: '', language: '', genre: '', location: '' }); location.hash = '#/biblioteca'; },
+  'go-lib': status => { Object.assign(lib, { q: '', status, format: '', language: '', genre: '', location: '' }); location.hash = '#/biblioteca'; },
   'months-toggle': () => { store.set('monthsOpen', !store.get('monthsOpen', true)); App.refresh(); },
   'home-year': step => { home.year = String(+home.year + +step); App.refresh(); },
   'reading-session': id => { const r = DB.get(id); addSession(DB.get(r.workId), { readingId: id }); },
@@ -92,6 +93,7 @@ const ACTIONS = {
   saga: key => showSaga(key),
   bar: i => showBar(+i),
   search: () => quickSearch(),
+  'rate-queue': () => rateQueue(),
   wish: id => addWish(DB.get(id)),
   'got-it': id => gotIt(DB.get(id)),
   manage: key => manageList(key),
@@ -102,7 +104,7 @@ const ACTIONS = {
   emotion: (id, el) => { const w = DB.get(id), v = el.dataset.v, list = w.emotions || []; DB.put({ ...w, emotions: list.includes(v) ? list.filter(x => x !== v) : [...list, v] }); App.refresh(); },
   'new-collection': () => editCollection(),
   'edit-collection': id => editCollection(DB.get(id)),
-  'del-collection': id => confirmDo('¿Eliminar esta colección? Los libros no se borran.', () => { DB.remove(id); location.hash = '#/colecciones'; }),
+  'del-collection': id => confirmDo('¿Eliminar esta lista? Los libros no se borran.', () => { DB.remove(id); location.hash = '#/colecciones'; }),
   pick: id => pickBooks(DB.get(id)),
   'new-goal': () => editGoal(),
   'edit-goal': id => editGoal(DB.get(id)),

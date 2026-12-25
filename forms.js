@@ -3,11 +3,11 @@
 const allOf = (type, key) => DB.all(type).flatMap(r => [].concat(r[key] || []));
 
 const buyFields = [['bought', 'Fecha de adquisición', 'date'], ['price', 'Precio (€)', 'number'], ['shop', 'Lugar de compra']];
-const collabOnly = v => v.collab && (!v.own || v.own === 'Cedido');
-const bought = v => Object.fromEntries(buyFields.map(([k]) => [k, v.own === 'En propiedad' || (k === 'bought' && collabOnly(v)) ? v[k] : '']));
+const isDigital = e => [FORMATS[1], FORMATS[2]].includes(e?.format);
+const bought = v => Object.fromEntries(buyFields.map(([k]) => [k, v.own === 'En propiedad' || (k === 'bought' && v.own === 'Colaboración') ? v[k] : '']));
 /* Precio y tienda solo si lo compras; la fecha también hace falta en una colaboración sin ejemplar propio. */
 function toggleBuy(m) {
-  const own = m.querySelector('[name=own]').value, only = collabOnly({ own, collab: m.querySelector('[name=collab]').checked });
+  const own = m.querySelector('[name=own]').value, only = own === 'Colaboración';
   for (const k of ['bought', 'price', 'shop']) m.querySelector(`[name=${k}]`).closest('label').hidden = own !== 'En propiedad' && !(k === 'bought' && only);
   m.querySelector('[name=bought]').closest('label').firstChild.textContent = only ? 'Fecha en que lo recibiste' : 'Fecha de adquisición';
 }
@@ -27,12 +27,14 @@ const collabFields = () => [
   ['collabIg', 'Reseña publicada en Instagram', 'checkbox'], ['collabBlog', 'Reseña publicada en el Blog', 'checkbox'],
   ['collabNotes', 'Notas de la colaboración', 'textarea', { rows: 2 }]
 ];
-const collabValues = v => v.collab ? Object.fromEntries(collabFields().map(([k]) => [k, v[k]])) : { collab: false };
-/* Muestra los campos de colaboración solo si el ejemplar lo es (y, al añadir, si vas a tenerlo). */
+/* El estado «Colaboración» (digital que no has comprado) ya es la marca; en el resto se usa la casilla. */
+const collabValues = (v, state) => v.collab || state === 'Colaboración' ? { ...Object.fromEntries(collabFields().map(([k]) => [k, v[k]])), collab: true } : { collab: false };
+/* Muestra los campos de colaboración solo cuando tocan. */
 function toggleCollab(m) {
-  const own = m.querySelector('[name=own]'), has = !own || ['', 'En propiedad', 'Prestado', 'Cedido'].includes(own.value);
-  const on = m.querySelector('[name=collab]').checked;
-  collabFields().forEach(([k], i) => m.querySelector(`[name="${k}"]`).closest('label, .field').hidden = !has || (i > 0 && !on));
+  const sel = m.querySelector('[name=own]') || m.querySelector('[name=state]'), implied = sel.value === 'Colaboración';
+  const has = implied || (sel.name === 'state' ? sel.value !== 'Lista de deseos' : ['En propiedad', 'Prestado'].includes(sel.value));
+  const on = implied || m.querySelector('[name=collab]').checked;
+  collabFields().forEach(([k], i) => m.querySelector(`[name="${k}"]`).closest('label, .field').hidden = !has || (i === 0 ? implied : !on));
 }
 /* Con una de las dos reseñas publicada, la colaboración está completada. */
 function collabState(c) {
@@ -57,6 +59,7 @@ function migrateCollab() {
     DB.put({ ...c, collab: true, collabFrom: w.collabFrom || '', collabIg: !!w.collabIg, collabBlog: !!w.collabBlog, collabNotes: w.collabNotes || '', bought: c.bought || w.collabDate || '' });
     DB.put({ ...w, collab: false });
   }
+  for (const c of DB.all('copy').filter(c => c.state === 'Cedido')) DB.put({ ...c, state: 'Colaboración', collab: true });
 }
 const workFields = () => [
   ['title', 'Título', 'text', { required: true, full: true }],
@@ -95,7 +98,7 @@ function addBook(preset = {}) {
   const basic = [
     ...workFields().slice(0, 2),
     ['format', 'Formato', 'select', { options: FORMATS }],
-    ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Lista de deseos', 'Prestado', 'Devuelto', ['', 'No registrar ejemplar']] }],
+    ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Colaboración', 'Lista de deseos', 'Prestado', 'Devuelto', ['', 'No registrar ejemplar']] }],
     ...buyFields, editionFields().find(f => f[0] === 'binding'),
     ...collabFields(),
     ['status', 'Lectura', 'select', { options: STATUS }],
@@ -107,7 +110,7 @@ function addBook(preset = {}) {
     workFields().find(f => f[0] === 'genres'),
     workFields().find(f => f[0] === 'tags'),
     workFields().find(f => f[0] === 'settings'),
-    ['copyTags', 'Etiquetas de tu ejemplar (para colecciones, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }]
+    ['copyTags', 'Etiquetas de tu ejemplar (para listas, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }]
   ];
   const extra = editionFields().filter(f => !['title', 'format', 'translator', 'illustrator', 'narrator', 'binding'].includes(f[0]));
   let found = {};
@@ -120,7 +123,7 @@ function addBook(preset = {}) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
       if (same && confirm(`Ya tienes «${same.title}». ¿Añadirlo como otra edición del mismo libro?\n\nAceptar: otra edición. Cancelar: libro aparte.`)) v.existing = same.id;
     }
-    const { work, edition } = createBook({ extra: ['', 'En propiedad', 'Prestado'].includes(v.own) ? collabValues(v) : {}, ...v, ...bought(v), own: v.own || (v.collab ? 'Cedido' : ''), binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
+    const { work, edition } = createBook({ extra: ['En propiedad', 'Prestado', 'Colaboración'].includes(v.own) ? collabValues(v, v.own) : {}, ...v, ...bought(v), own: v.own, binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
     let reading; if (v.status !== 'Pendiente') reading = DB.put({ type: 'reading', workId: work.id, editionId: edition.id, snapshot: snapshot(edition), status: v.status, start: v.start || (v.status === 'Leyendo' ? today() : ''), finish: v.status === 'Leído' ? v.finish : '', unit: unitFor(edition), current: 0, rating: v.status === 'Leído' ? v.rating : 0, review: '' });
     if (reading) sameDaySession(reading.id);
     if (v.isSaga && v.sagaTotal) setSagaTotal(work.saga || v.saga, v.sagaTotal);
@@ -141,7 +144,7 @@ function addBook(preset = {}) {
     wrap('saga').hidden = wrap('sagaNumber').hidden = wrap('sagaTotal').hidden = !el('isSaga').checked;
     wrap('binding').hidden = el('own').value !== 'En propiedad';
     toggleBuy(m);
-    wrap('copyTags').hidden = !el('own').value && !el('collab').checked;
+    wrap('copyTags').hidden = !el('own').value;
     toggleCollab(m);
   };
   linkSameDay(m.querySelector('form'));
@@ -217,12 +220,15 @@ function deleteWork(w) {
   });
 }
 function editEdition(w, e) {
-  const own = ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Lista de deseos', 'Devuelto', ['', 'No registrar ejemplar']] }];
+  const own = ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Colaboración', 'Lista de deseos', 'Devuelto', ['', 'No registrar ejemplar']] }];
   const m = formModal(e ? 'Editar edición' : 'Añadir edición', [...(e ? [] : [own, ...buyFields, ...collabFields()]), ...editionFields()], e || { own: 'En propiedad' }, v => {
     if (e) DB.put({ ...e, ...v });
-    else createBook({ extra: ['', 'En propiedad'].includes(v.own) ? collabValues(v) : {}, ...v, ...bought(v), own: v.own || (v.collab ? 'Cedido' : ''), editionTitle: v.title, workId: w.id });
+    else createBook({ extra: ['En propiedad', 'Colaboración'].includes(v.own) ? collabValues(v, v.own) : {}, ...v, ...bought(v), own: v.own, editionTitle: v.title, workId: w.id });
   });
   coverUpload(m);
+  const format = m.querySelector('[name=format]');
+  const narr = () => m.querySelector('[name=narrator]').closest('label').hidden = format.value !== FORMATS[2];
+  format.addEventListener('change', narr); narr();
   if (e) return;
   const sel = m.querySelector('[name=own]');
   const collab = () => { toggleCollab(m); toggleBuy(m); };
@@ -249,6 +255,7 @@ function findEditions(w) {
         m.close(); editEdition(w, null);
         const form = $$('.back form').pop();
         for (const [k, v] of Object.entries(e)) if (form.elements[k]) form.elements[k].value = v ?? '';
+        form.elements.format.dispatchEvent(new Event('change'));
       });
     };
     const langs = uniq(editions.map(e => e.language)).slice(0, 8);
@@ -268,17 +275,23 @@ function editCopy(e, c) {
     ['bought', 'Fecha de adquisición', 'date'], ['price', 'Precio (€)', 'number'], ['shop', 'Lugar de compra'],
     ...collabFields(),
     ['loanTo', 'Prestado a'], ['loanDate', 'Fecha del préstamo', 'date'], ['loanDue', 'Devolución prevista', 'date'], ['loanBack', 'Devuelto el', 'date'],
-    ['tags', 'Etiquetas (para colecciones, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }],
+    ['tags', 'Etiquetas (para listas, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }],
     ['notes', 'Notas del ejemplar', 'textarea']
-  ].filter(x => !x[0].startsWith('loan') || c?.loanTo), c ? { ...c, tags: (c.tags || []).join(', ') } : { state: 'En propiedad' }, v => {
+  ].filter(x => (!x[0].startsWith('loan') || c?.loanTo) && !(isDigital(e) && ['location', 'position', 'condition'].includes(x[0]))), c ? { ...c, tags: (c.tags || []).join(', ') } : { state: 'En propiedad' }, v => {
     v.tags = list(v.tags);
-    Object.assign(v, collabValues(v));
-    if (v.state === 'Cedido') Object.assign(v, { price: '', shop: '' });
-    v.location = v.location.split('>').map(x => x.trim()).filter(Boolean).join(' > ');
+    Object.assign(v, collabValues(v, v.state));
+    if (v.state === 'Colaboración') Object.assign(v, { price: '', shop: '' });
+    if (v.location !== undefined) v.location = v.location.split('>').map(x => x.trim()).filter(Boolean).join(' > ');
     if (v.location && !ubicaciones().some(l => l.path === v.location)) DB.put({ type: 'location', path: v.location });
     DB.put({ ...c, ...v, type: 'copy', editionId: e.id, workId: e.workId, photos });
   });
-  m.querySelector('[name=collab]').addEventListener('change', () => toggleCollab(m)); toggleCollab(m);
+  const byState = () => {
+    toggleCollab(m);
+    const only = m.querySelector('[name=state]').value === 'Colaboración';
+    for (const k of ['price', 'shop']) m.querySelector(`[name=${k}]`).closest('label').hidden = only;
+    m.querySelector('[name=bought]').closest('label').firstChild.textContent = only ? 'Fecha en que lo recibiste' : 'Fecha de adquisición';
+  };
+  ['state', 'collab'].forEach(n => m.querySelector(`[name=${n}]`).addEventListener('change', byState)); byState();
   const box = document.createElement('div');
   box.innerHTML = `<label class="small muted">Fotos de tu ejemplar (dedicatorias, anotaciones…)<input type="file" accept="image/*" multiple></label><div class="thumbs" style="margin-top:8px"></div>`;
   $('.actions', m).before(box);
@@ -556,7 +569,7 @@ function collectionItems(col) {
   return allCopies().filter(x => ids.has(x.c.id));
 }
 function editCollection(c) {
-  formModal(c ? 'Editar colección' : 'Nueva colección', [
+  formModal(c ? 'Editar lista' : 'Nueva lista', [
     ['name', 'Nombre', 'text', { required: true, full: true }], ['description', 'Descripción', 'textarea', { rows: 2 }],
     ['color', 'Color', 'color'], ['smart', 'Lista inteligente (se rellena sola)', 'checkbox'],
     ['field', 'Regla: incluir libros por…', 'select', { options: RULES }],
