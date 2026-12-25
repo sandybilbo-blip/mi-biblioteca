@@ -79,7 +79,7 @@ const published = e => e.published ? fdate(e.published) : e.year;
 /* ---------- catálogo ---------- */
 const STATUS = ['Pendiente', 'Leyendo', 'Leído', 'En pausa', 'Abandonado'];
 const FORMATS = ['Libro físico', 'Libro electrónico (ebook)', 'Audiolibro'];
-const OWN = ['En propiedad', 'Prestado', 'Lista de deseos', 'Vendido', 'Regalado', 'Perdido', 'Devuelto'];
+const OWN = ['En propiedad', 'Prestado', 'Lista de deseos', 'Vendido', 'Regalado', 'Perdido', 'Devuelto', 'Cedido'];
 const EMOTIONS = ['🥹 Me ha emocionado', '😂 Me ha hecho reír', '💔 Me ha roto el corazón', '😮 Me ha sorprendido', '🥰 Me ha enamorado', '😠 Me ha enfadado', '🤯 Me ha volado la cabeza', '🥱 Me ha aburrido', '🕊️ Me ha dejado en paz', '😶 Me ha dejado sin palabras'];
 
 const editionsOf = w => DB.where('edition', 'workId', w.id);

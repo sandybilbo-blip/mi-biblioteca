@@ -3,7 +3,14 @@
 const allOf = (type, key) => DB.all(type).flatMap(r => [].concat(r[key] || []));
 
 const buyFields = [['bought', 'Fecha de adquisición', 'date'], ['price', 'Precio (€)', 'number'], ['shop', 'Lugar de compra']];
-const bought = v => Object.fromEntries(buyFields.map(([k]) => [k, v.own === 'En propiedad' ? v[k] : '']));
+const collabOnly = v => v.collab && (!v.own || v.own === 'Cedido');
+const bought = v => Object.fromEntries(buyFields.map(([k]) => [k, v.own === 'En propiedad' || (k === 'bought' && collabOnly(v)) ? v[k] : '']));
+/* Precio y tienda solo si lo compras; la fecha también hace falta en una colaboración sin ejemplar propio. */
+function toggleBuy(m) {
+  const own = m.querySelector('[name=own]').value, only = collabOnly({ own, collab: m.querySelector('[name=collab]').checked });
+  for (const k of ['bought', 'price', 'shop']) m.querySelector(`[name=${k}]`).closest('label').hidden = own !== 'En propiedad' && !(k === 'bought' && only);
+  m.querySelector('[name=bought]').closest('label').firstChild.textContent = only ? 'Fecha en que lo recibiste' : 'Fecha de adquisición';
+}
 const editionFields = () => [
   ['title', 'Título de esta edición (si cambia)', 'text', { full: true }],
   ['format', 'Formato', 'select', { options: FORMATS }],
@@ -23,7 +30,7 @@ const collabFields = () => [
 const collabValues = v => v.collab ? Object.fromEntries(collabFields().map(([k]) => [k, v[k]])) : { collab: false };
 /* Muestra los campos de colaboración solo si el ejemplar lo es (y, al añadir, si vas a tenerlo). */
 function toggleCollab(m) {
-  const own = m.querySelector('[name=own]'), has = !own || own.value === 'En propiedad' || own.value === 'Prestado';
+  const own = m.querySelector('[name=own]'), has = !own || ['', 'En propiedad', 'Prestado', 'Cedido'].includes(own.value);
   const on = m.querySelector('[name=collab]').checked;
   collabFields().forEach(([k], i) => m.querySelector(`[name="${k}"]`).closest('label, .field').hidden = !has || (i > 0 && !on));
 }
@@ -113,7 +120,7 @@ function addBook(preset = {}) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
       if (same && confirm(`Ya tienes «${same.title}». ¿Añadirlo como otra edición del mismo libro?\n\nAceptar: otra edición. Cancelar: libro aparte.`)) v.existing = same.id;
     }
-    const { work, edition } = createBook({ extra: v.own === 'En propiedad' || v.own === 'Prestado' ? collabValues(v) : {}, ...v, ...bought(v), binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
+    const { work, edition } = createBook({ extra: ['', 'En propiedad', 'Prestado'].includes(v.own) ? collabValues(v) : {}, ...v, ...bought(v), own: v.own || (v.collab ? 'Cedido' : ''), binding: v.own === 'En propiedad' ? v.binding : '', workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
     let reading; if (v.status !== 'Pendiente') reading = DB.put({ type: 'reading', workId: work.id, editionId: edition.id, snapshot: snapshot(edition), status: v.status, start: v.start || (v.status === 'Leyendo' ? today() : ''), finish: v.status === 'Leído' ? v.finish : '', unit: unitFor(edition), current: 0, rating: v.status === 'Leído' ? v.rating : 0, review: '' });
     if (reading) sameDaySession(reading.id);
     if (v.isSaga && v.sagaTotal) setSagaTotal(work.saga || v.saga, v.sagaTotal);
@@ -132,8 +139,9 @@ function addBook(preset = {}) {
     const st = el('status').value;
     wrap('start').hidden = st === 'Pendiente'; wrap('finish').hidden = rateBox.hidden = st !== 'Leído';
     wrap('saga').hidden = wrap('sagaNumber').hidden = wrap('sagaTotal').hidden = !el('isSaga').checked;
-    ['bought', 'price', 'shop', 'binding'].forEach(n => wrap(n).hidden = el('own').value !== 'En propiedad');
-    wrap('copyTags').hidden = !el('own').value;
+    wrap('binding').hidden = el('own').value !== 'En propiedad';
+    toggleBuy(m);
+    wrap('copyTags').hidden = !el('own').value && !el('collab').checked;
     toggleCollab(m);
   };
   linkSameDay(m.querySelector('form'));
@@ -212,14 +220,12 @@ function editEdition(w, e) {
   const own = ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Lista de deseos', 'Devuelto', ['', 'No registrar ejemplar']] }];
   const m = formModal(e ? 'Editar edición' : 'Añadir edición', [...(e ? [] : [own, ...buyFields, ...collabFields()]), ...editionFields()], e || { own: 'En propiedad' }, v => {
     if (e) DB.put({ ...e, ...v });
-    else createBook({ extra: v.own === 'En propiedad' ? collabValues(v) : {}, ...v, ...bought(v), editionTitle: v.title, workId: w.id });
+    else createBook({ extra: ['', 'En propiedad'].includes(v.own) ? collabValues(v) : {}, ...v, ...bought(v), own: v.own || (v.collab ? 'Cedido' : ''), editionTitle: v.title, workId: w.id });
   });
   coverUpload(m);
   if (e) return;
   const sel = m.querySelector('[name=own]');
-  const toggle = () => buyFields.forEach(([k]) => m.querySelector(`[name="${k}"]`).closest('label').hidden = sel.value !== 'En propiedad');
-  sel.addEventListener('change', toggle); toggle();
-  const collab = () => toggleCollab(m);
+  const collab = () => { toggleCollab(m); toggleBuy(m); };
   [sel, m.querySelector('[name=collab]')].forEach(x => x.addEventListener('change', collab)); collab();
 }
 function deleteEdition(e) {
@@ -267,6 +273,7 @@ function editCopy(e, c) {
   ].filter(x => !x[0].startsWith('loan') || c?.loanTo), c ? { ...c, tags: (c.tags || []).join(', ') } : { state: 'En propiedad' }, v => {
     v.tags = list(v.tags);
     Object.assign(v, collabValues(v));
+    if (v.state === 'Cedido') Object.assign(v, { price: '', shop: '' });
     v.location = v.location.split('>').map(x => x.trim()).filter(Boolean).join(' > ');
     if (v.location && !ubicaciones().some(l => l.path === v.location)) DB.put({ type: 'location', path: v.location });
     DB.put({ ...c, ...v, type: 'copy', editionId: e.id, workId: e.workId, photos });
@@ -349,7 +356,9 @@ function addSession(w, preset = {}) {
   const all = readingsOf(w), active = all.filter(r => r.status === 'Leyendo' || r.status === 'En pausa');
   const eds = editionsOf(w);
   const label = r => `${r.status}${r.finish ? ' (' + fdate(r.finish) + ')' : ''} · ${editionLabel(DB.get(r.editionId) || r.snapshot)}`;
-  const chosen = preset.readingId ?? (active[active.length - 1] || all[all.length - 1])?.id ?? '';
+  const dropped = id => DB.get(id)?.status === 'Abandonado';
+  const wanted = preset.readingId ?? (active[active.length - 1] || all[all.length - 1])?.id ?? '';
+  const chosen = dropped(wanted) ? '' : wanted;
   const first = DB.get(chosen);
   const fields = [
     ['readingId', 'Lectura', 'select', { full: true, options: [...all.map(r => [r.id, label(r)]), ['', 'Empezar una lectura nueva']] }],
@@ -358,7 +367,7 @@ function addSession(w, preset = {}) {
     ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas (si no, se calculan)', 'number'],
     ['note', 'Nota de la sesión', 'textarea']
   ];
-  const m = formModal(`Sesión de lectura · ${w.title}`, fields, { readingId: chosen, editionId: mainEdition(w)?.id, date: first?.status === 'Leído' && first.finish ? first.finish : today(), ...preset }, v => {
+  const m = formModal(`Sesión de lectura · ${w.title}`, fields, { readingId: chosen, editionId: mainEdition(w)?.id, date: first?.status === 'Leído' && first.finish ? first.finish : today(), ...preset, readingId: chosen }, v => {
     let reading = v.readingId && DB.get(v.readingId);
     if (!reading) {
       const e = DB.get(v.editionId) || eds[0];
@@ -415,11 +424,11 @@ function showShelf(kind) {
   m.addEventListener('click', e => { if (e.target.closest('[data-edit]')) { m.close(); pickNext(); } });
 }
 /* Una fila de portadas centrada; la ventana mide lo justo y, si hay muchas, se desliza. */
-function shelfModal(title, items, { empty = '', footer = '', count = true, bare = false } = {}) {
-  const m = modal(title, `${count && !bare ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><button type="button" class="arrow" data-slide="-1" aria-label="Anteriores">‹</button><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}<small>${esc(x.label || x.w.title)}</small></a>`).join('')}</div></div><button type="button" class="arrow" data-slide="1" aria-label="Siguientes">›</button></div>` : `<p class="muted">${empty}</p>`}${footer}`);
+function shelfModal(title, items, { empty = '', footer = '', count = false, bare = true, labels = false } = {}) {
+  const m = modal(title, `${count && !bare ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><button type="button" class="arrow" data-slide="-1" aria-label="Anteriores">‹</button><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}${labels && x.label ? `<small>${esc(x.label)}</small>` : ''}</a>`).join('')}</div></div><button type="button" class="arrow" data-slide="1" aria-label="Siguientes">›</button></div>` : `<p class="muted">${empty}</p>`}${footer}`);
   const box = $('.modal', m);
   box.classList.add('fit'); if (bare) box.classList.add('bare');
-  box.style.setProperty('--n', Math.min(3, Math.max(1, items.length)));
+  box.style.setProperty('--n', Math.min(4, Math.max(labels ? 3 : 2, items.length)));
   const track = $('.track', m);
   if (track) {
     const check = () => $$('.arrow', m).forEach(a => a.hidden = track.scrollWidth <= track.clientWidth + 2);
@@ -435,7 +444,8 @@ function shelfModal(title, items, { empty = '', footer = '', count = true, bare 
 function showSaga(key) {
   const books = sagaBooks(key); if (!books.length) return;
   const name = books[0].saga;
-  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { count: false });
+  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { bare: false, labels: true });
+  $('.modal', m).classList.add('sagamodal');
   $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">✎</button>');
   $('.pencil', m).onclick = () => formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { full: true, required: true }], ['total', 'Libros en la saga (opcional)', 'number', { full: true }]], { name, total: sagaTotal(name) || '' }, v => {
     if (!v.name) { toast('Escribe el nombre de la saga.'); return false; }
