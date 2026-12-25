@@ -426,3 +426,28 @@ header .nav a.on span{display:inline;white-space:nowrap}
  .rq .chips{gap:4px}.rq .chip{padding:4px 8px}
 }
 @media(max-width:600px){.rqfilters{gap:4px;flex-wrap:nowrap}.rqfilters .chip{padding:4px 8px;white-space:nowrap}}
+
+/* v11.7 */
+.folded{display:none!important}
+.optrow{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.optrow[hidden]{display:none}
+.btn.small.opt{font-size:12px;padding:4px 10px;background:#fff;color:var(--purple-d)}
+.coverline{display:flex;align-items:center;gap:10px;margin-top:4px}.coverline>input[type=file]{flex:1;min-width:0}.coverline label{flex-direction:row;align-items:center;flex-wrap:nowrap;margin:0;gap:5px;flex:none}
+/* la caja mide lo que ocupan las portadas; si el título es más ancho, quedan centradas */
+.modal.fit{--cw:96px;width:fit-content;min-width:min(130px,100%);max-width:100%}
+.modal.fit.noitems{min-width:min(260px,100%)}
+.modal.fit .track>div,.modal.picks .covergrid{display:grid;grid-template-columns:repeat(var(--n,4),var(--cw));justify-content:center;gap:12px 8px;width:auto;margin-left:auto;margin-right:auto}
+.modal.fit .track a,.modal.fit.picks .coverpick{width:var(--cw)}
+.modal.picks{--cw:84px}.modal.fit.picks{width:fit-content}
+@media(max-width:600px){
+ .modal.fit,.modal.picks{--cw:min(76px,calc((100vw - 82px) / 4));width:fit-content}
+ .modal.sagamodal{min-width:min(130px,100%)}
+ .modal.fit .track>div,.modal.picks .covergrid{gap:6px;grid-template-columns:repeat(var(--n,4),var(--cw))}
+}
+@media(max-width:600px){
+ .rqarrow{display:none}
+ .modal.rateq{max-height:96vh;max-height:96dvh;padding:12px 14px}
+ .modal.rateq h3{font-size:19px;margin-bottom:6px}
+ .rqcount{margin-bottom:4px}.rqstage{margin:0 -14px}.rqstage .now{width:clamp(92px,16vh,140px)}.rqstage .side{width:clamp(60px,10.5vh,90px)}
+ .rq h4{margin-top:6px}.rqlabel{margin:6px 0 2px}.rq .rate{font-size:28px}.rq details{margin-top:6px}.rqdate{margin-top:3px}
+ .rq .chips{gap:4px}.rq .chip{font-size:11.5px;padding:3px 8px}
+}

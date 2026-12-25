@@ -183,7 +183,7 @@ function createBook(d) {
   let w = d.workId && DB.get(d.workId);
   if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], settings: d.settings || [], saga: d.saga || '', sagaNumber: d.sagaNumber ?? '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
   const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: (d.published || '').slice(0, 4) || d.year || '', published: d.published || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], binding: d.binding || '', cover: d.cover || '' });
-  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '', price: d.price || '', shop: d.shop || '', ...d.extra });
+  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '', price: d.price || '', shop: d.shop || '', platform: d.platform || '', ...d.extra });
   return { work: w, edition: e };
 }
 

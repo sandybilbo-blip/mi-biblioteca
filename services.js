@@ -84,11 +84,44 @@ function shrinkImage(file, max = 700) {
       const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', .82));
+      URL.revokeObjectURL(url);
+      // WebP ocupa bastante menos con la misma calidad; si el navegador no sabe crearlo, JPEG.
+      const webp = c.toDataURL('image/webp', .8);
+      ok(webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', .82));
     };
     img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('No se ha podido leer la imagen')); };
     img.src = url;
   });
+}
+
+/* Convierte a WebP las portadas y fotos ya guardadas, sin cambiar su tamaño. Solo si así ocupan menos. */
+const oldImage = v => typeof v === 'string' && /^data:image\/(jpe?g|png)/.test(v);
+const oldImages = () => ['edition', 'copy', 'reading'].flatMap(t => DB.all(t)).filter(r => oldImage(r.cover) || oldImage(r.snapshot?.cover) || (r.photos || []).some(oldImage));
+function toWebp(src) {
+  return new Promise(ok => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      c.getContext('2d').drawImage(img, 0, 0);
+      const out = c.toDataURL('image/webp', .8);
+      ok(out.startsWith('data:image/webp') && out.length < src.length ? out : src);
+    };
+    img.onerror = () => ok(src);
+    img.src = src;
+  });
+}
+async function convertImages() {
+  let saved = 0;
+  const conv = async v => { if (!oldImage(v)) return v; const out = await toWebp(v); saved += v.length - out.length; return out; };
+  for (const r of oldImages()) {
+    const before = saved, next = {};
+    if (r.cover) next.cover = await conv(r.cover);
+    if (r.snapshot?.cover) next.snapshot = { ...r.snapshot, cover: await conv(r.snapshot.cover) };
+    if (r.photos?.length) { next.photos = []; for (const p of r.photos) next.photos.push(await conv(p)); }
+    // Se vuelve a leer por si el registro cambió mientras se convertía.
+    if (saved > before && DB.get(r.id)) DB.put({ ...DB.get(r.id), ...next });
+  }
+  return saved;
 }
 
 /* Escáner de códigos de barras (ZXing, incluido en la app). */

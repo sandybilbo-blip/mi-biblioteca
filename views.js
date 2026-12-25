@@ -80,7 +80,7 @@ function pickSlot(id) {
   const list = s.candidates(slot);
   const m = modal(slot.value, `<div class="covergrid">${list.map(r => { const w = DB.get(r.workId); return `<button type="button" class="coverpick${slot.reading === r ? ' on' : ''}" data-pick="${r.id}" title="${esc(w.title)}" aria-label="${esc(w.title)}">${workCover(w)}</button>`; }).join('')}</div>${slot.reading ? `<div class="actions"><a class="btn small eye" href="#/libro/${slot.reading.workId}" aria-label="Ver el libro" title="Ver el libro">👁</a></div>` : ''}`);
   $('.modal', m).classList.add('fit', 'picks', 'bare');
-  $('.modal', m).style.setProperty('--n', Math.min(4, Math.max(2, list.length)));
+  $('.modal', m).style.setProperty('--n', Math.min(4, Math.max(1, list.length)));
   m.addEventListener('click', e => {
     const b = e.target.closest('[data-pick]'); if (!b) return;
     const picks = { ...g.picks };
@@ -273,7 +273,7 @@ const tabs = {
     return `<div class="istats">${stat(stars(w.rating) || '—', 'Valoración')}${stat(esc(statusOf(w)), 'Estado')}${stat(readingsOf(w).filter(r => r.status === 'Leído').length, 'Veces leído')}</div>
     <h4 class="ihead">El libro</h4><dl class="idata">${row('Autor/a', authorsText(w))}${row('Saga', w.saga && w.saga + (String(w.sagaNumber ?? '') !== '' ? ' #' + w.sagaNumber : ''))}${row('Publicado', published(mainEdition(w) || {}))}${row('Título original', w.originalTitle)}</dl>
     ${tagline ? `<h4 class="ihead">Etiquetas</h4><div class="chips">${tagline}</div><div class="tlegend">${legend}</div>` : ''}
-    ${copies.length ? `<h4 class="ihead">Tu ejemplar</h4>${copies.map(({ c, e }) => `<div class="icopy"><b>${esc([c.state, e.binding].filter(Boolean).join(' · '))}</b><div class="small muted">${esc(editionLabel(e))}${c.bought ? '<br>Adquirido el ' + fdate(c.bought) : ''}</div></div>`).join('')}` : ''}
+    ${copies.length ? `<h4 class="ihead">Tu ejemplar</h4>${copies.map(({ c, e }) => `<div class="icopy"><b>${esc([c.state, isDigital(e) ? c.platform : e.binding].filter(Boolean).join(' · '))}</b><div class="small muted">${esc(editionLabel(e))}${c.bought ? '<br>Adquirido el ' + fdate(c.bought) : ''}</div></div>`).join('')}` : ''}
     ${w.synopsis ? `<details class="ifold"><summary>Sinopsis</summary><div class="pre">${esc(w.synopsis.replace(/<[^>]+>/g, ''))}</div></details>` : ''}${w.characters ? `<h4 class="ihead">Personajes favoritos</h4><div class="pre">${esc(w.characters)}</div>` : ''}
     <h4 class="ihead">Mis listas</h4><div class="chips">${DB.all('collection').filter(c => collectionItems(c).some(x => x.w.id === w.id)).map(c => `<a class="chip" href="#/colecciones/${c.id}">${esc(c.name)}</a>`).join('') || '<span class="muted small">Todavía en ninguna.</span>'}</div>
     <div class="between section">${btn('del-work', 'Eliminar obra', w.id, 'danger')}${btn('edit-work', 'Editar ficha', w.id, 'primary')}</div>`;
@@ -288,7 +288,7 @@ const tabs = {
     const under = list => list.length ? `<div class="readings">${list.map(readingCard).join('')}</div>` : '';
     const loose = readings.filter(r => !editions.some(e => e.id === r.editionId));
     return `<div class="row">${btn('add-reading', '＋ Nueva lectura', w.id, 'primary')}${btn('find-editions', '🔎 Buscar ediciones', w.id)}${btn('add-edition', '＋ Edición a mano', w.id)}</div><div class="section"></div>` + (editions.map(e => `<div class="item">${coverHTML(e.title || w.title, e.cover)}<div class="body"><b>${esc(e.title || w.title)}</b><div class="small muted">${esc(editionLabel(e))}</div><div class="small muted">${esc([published(e) && 'Publicado: ' + published(e), e.binding, e.pages && e.pages + ' págs.', e.minutes && hm(e.minutes), e.isbn && 'ISBN ' + e.isbn, e.translator && 'Trad. ' + e.translator, e.illustrator && 'Ilustr. ' + e.illustrator, e.narrator && 'Narra ' + e.narrator].filter(Boolean).join(' · '))}</div>
-      ${copiesOf(e).map((c, i) => `<div class="fact" style="margin-top:8px"><div class="between"><span><small>Ejemplar ${i + 1}</small><strong>${esc(c.state)}${c.condition && !isDigital(e) ? ' · ' + esc(c.condition) : ''}</strong></span><span class="row">${btn('edit-copy', '✎', c.id, 'small')}${btn('del-copy', '🗑', c.id, 'small')}</span></div>${c.location && !isDigital(e) ? `<div class="small">📍 ${esc(c.location)}${c.position ? ' · ' + esc(c.position) : ''}</div>` : ''}${c.loanTo && !c.loanBack ? `<div class="small">🤝 Prestado a ${esc(c.loanTo)} ${fdate(c.loanDate)}</div>` : ''}${c.tags?.length ? `<div class="chips" style="margin-top:5px">${c.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}${c.notes ? `<div class="small pre muted">${esc(c.notes)}</div>` : ''}${c.photos?.length ? `<div class="thumbs" style="margin-top:6px">${c.photos.map(p => `<figure><img src="${esc(safeSrc(p))}" alt="Foto del ejemplar" data-photo></figure>`).join('')}</div>` : ''}</div>`).join('')}
+      ${copiesOf(e).map((c, i) => `<div class="fact" style="margin-top:8px"><div class="between"><span><small>Ejemplar ${i + 1}</small><strong>${esc(c.state)}${c.platform && isDigital(e) ? ' · ' + esc(c.platform) : ''}${c.condition && !isDigital(e) ? ' · ' + esc(c.condition) : ''}</strong></span><span class="row">${btn('edit-copy', '✎', c.id, 'small')}${btn('del-copy', '🗑', c.id, 'small')}</span></div>${c.location && !isDigital(e) ? `<div class="small">📍 ${esc(c.location)}${c.position ? ' · ' + esc(c.position) : ''}</div>` : ''}${c.loanTo && !c.loanBack ? `<div class="small">🤝 Prestado a ${esc(c.loanTo)} ${fdate(c.loanDate)}</div>` : ''}${c.tags?.length ? `<div class="chips" style="margin-top:5px">${c.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}${c.notes ? `<div class="small pre muted">${esc(c.notes)}</div>` : ''}${c.photos?.length ? `<div class="thumbs" style="margin-top:6px">${c.photos.map(p => `<figure><img src="${esc(safeSrc(p))}" alt="Foto del ejemplar" data-photo></figure>`).join('')}</div>` : ''}</div>`).join('')}
       <div class="row" style="margin-top:9px">${btn('add-copy', '＋ Ejemplar', e.id, 'small')}${btn('edit-edition', 'Editar', e.id, 'small')}${main?.id === e.id ? '<span class="chip on">★ Portada en la galería</span>' : btn('main-edition', 'Usar como portada', e.id, 'small')}${btn('del-edition', 'Eliminar edición', e.id, 'small danger')}</div></div></div>` + under(readings.filter(r => r.editionId === e.id))).join('') || empty('Sin ediciones', 'Añade la edición que tengas o la que quieras leer.'))
       + (loose.length ? `<h4 class="ihead">Lecturas sin edición</h4>${under(loose)}` : '');
   },
@@ -511,7 +511,7 @@ function spaceHTML() {
     bytes += JSON.stringify(r).length;
     photos += (r.cover?.startsWith('data:') ? 1 : 0) + (r.photos?.length || 0);
   }
-  return `<p class="small">Tu biblioteca ocupa <b>${(bytes / 1048576).toFixed(1).replace('.', ',')} MB</b> (${photos} fotos o portadas subidas).</p><div class="bar"><i style="width:${Math.min(100, bytes / 5242880)}%"></i></div><p class="tiny muted">La barra compara con los 500 MB de la base de datos gratuita de Supabase.</p>`;
+  return `<p class="small">Tu biblioteca ocupa <b>${(bytes / 1048576).toFixed(1).replace('.', ',')} MB</b> (${photos} fotos o portadas subidas).</p><div class="bar"><i style="width:${Math.min(100, bytes / 5242880)}%"></i></div><p class="tiny muted">La barra compara con los 500 MB de la base de datos gratuita de Supabase.</p>${oldImages().length ? `<p class="small muted">Puedes liberar espacio pasando a WebP las portadas y fotos que ya tienes. Guarda antes una copia de seguridad.</p><div class="row">${btn('webp', 'Liberar espacio')}</div>` : ''}`;
 }
 V.perfil = () => {
   const c = Sync.cfg, show = homeShown();
@@ -520,7 +520,7 @@ V.perfil = () => {
   <div class="stack section">
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
-  <p class="tiny muted">Mi biblioteca · versión 11.6</p>
+  <p class="tiny muted">Mi biblioteca · versión 11.7</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Mi pantalla de inicio</h3><div class="stack">${HOME.map(([k, t]) => `<label class="row"><input type="checkbox" data-home="${k}"${show.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</div></div>
   <div class="panel"><h3>Nombres y etiquetas</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${[...Object.entries(TAXO), ...Object.entries(EDTAXO)].map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
@@ -598,7 +598,7 @@ V.novedades = () => {
 };
 
 /* ---------- Valora tus lecturas ---------- */
-/* Leídos a los que les faltan estrellas o huellas. La lista no cambia hasta cerrar la ventana. */
+/* Leídos a los que les faltan estrellas o huellas. El que completas sigue a la vista hasta que pasas a otro. */
 function rateQueue() {
   const lastRead = w => readingsOf(w).filter(r => r.status === 'Leído').sort((a, b) => (a.finish || '').localeCompare(b.finish || '')).pop();
   const missing = { all: w => !num(w.rating) || !(w.emotions || []).length, rating: w => !num(w.rating), huellas: w => !(w.emotions || []).length };
@@ -610,16 +610,15 @@ function rateQueue() {
   $('.modal', m).classList.add('rateq');
   const box = $('.rq', m);
   let i = 0;
-  /* En el ordenador, todo se encoge lo necesario para no tener barra vertical. */
+  /* Todo se encoge lo necesario para no tener barra vertical. */
   const fit = () => {
     const win = $('.modal', m);
     box.style.zoom = '';
-    if (innerWidth <= 600) return;
     for (let z = 1; z > .55 && win.scrollHeight > win.clientHeight + 1; z -= .04) box.style.zoom = z - .04;
   };
   addEventListener('resize', onResize);
   const filters = $('.rqfilters', m);
-  const drawFilters = () => filters.innerHTML = [['all', 'Todos'], ['rating', 'Sin nota'], ['huellas', 'Sin huellas']].map(([f, t]) => `<button type="button" class="chip${f === filter ? ' on' : ''}" data-f="${f}" aria-pressed="${f === filter}">${t} · ${pick(f).length}</button>`).join('');
+  const drawFilters = () => filters.innerHTML = [['all', 'Todos'], ['rating', 'Sin nota'], ['huellas', 'Sin huellas']].map(([f, t]) => `<button type="button" class="chip${f === filter ? ' on' : ''}" data-f="${f}" aria-pressed="${f === filter}">${t} · ${f === filter ? queue.length : pick(f).length}</button>`).join('');
   filters.addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filter = b.dataset.f; queue = pick(filter); i = 0; draw(); });
   const draw = () => {
     drawFilters();
@@ -636,7 +635,13 @@ function rateQueue() {
     fit();
     $('details', box).addEventListener('toggle', fit);
   };
-  const go = step => { const n = i + step; if (n < 0 || n >= queue.length) return; document.activeElement?.blur(); i = n; draw(); $('.modal', m).scrollTop = 0; };
+  const go = step => {
+    const n = i + step; if (n < 0 || n >= queue.length) return;
+    document.activeElement?.blur();
+    const target = queue[n], w = DB.get(queue[i]);
+    if (!w || !missing[filter](w)) queue.splice(i, 1); // ya está valorado: sale de la lista
+    i = queue.indexOf(target); draw(); $('.modal', m).scrollTop = 0;
+  };
   box.addEventListener('click', e => {
     const step = e.target.closest('[data-go]'); if (step) return go(+step.dataset.go);
     const h = e.target.closest('[data-huella]'); if (!h) return;

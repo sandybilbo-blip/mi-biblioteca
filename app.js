@@ -94,6 +94,11 @@ const ACTIONS = {
   bar: i => showBar(+i),
   search: () => quickSearch(),
   'rate-queue': () => rateQueue(),
+  webp: async (id, el) => {
+    el.disabled = true; el.textContent = 'Convirtiendo…';
+    const saved = await convertImages(); App.refresh();
+    toast(saved ? `Has liberado ${saved < 104858 ? Math.ceil(saved / 1024) + ' KB' : (saved / 1048576).toFixed(1).replace('.', ',') + ' MB'}.` : 'No se podía reducir más.');
+  },
   wish: id => addWish(DB.get(id)),
   'got-it': id => gotIt(DB.get(id)),
   manage: key => manageList(key),
