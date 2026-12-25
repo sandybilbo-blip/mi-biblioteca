@@ -4,46 +4,65 @@ const allOf = (type, key) => DB.all(type).flatMap(r => [].concat(r[key] || []));
 
 const buyFields = [['bought', 'Fecha de adquisición', 'date'], ['price', 'Precio (€)', 'number'], ['shop', 'Lugar de compra']];
 const isDigital = e => [FORMATS[1], FORMATS[2]].includes(e?.format);
-/* Qué se pide según el formato, el estado de posesión y si es colaboración.
-   legacy: un digital comprado que ya tenía la colaboración marcada (se respeta). */
+/* Qué se pide según el formato, el estado de posesión y si es colaboración. */
 const OWNED = ['En propiedad', 'Vendido', 'Regalado', 'Perdido'];
-function copyRules(state, digital, checked, legacy) {
+function copyRules(state, digital, checked) {
   const owned = OWNED.includes(state), implied = state === 'Colaboración', borrowed = ['Prestado', 'Devuelto'].includes(state);
-  const canCheck = owned && (!digital || !!legacy), collab = implied || (canCheck && !!checked);
-  const copy = !!state && state !== 'Lista de deseos';
+  const collab = implied || !!checked, copy = !!state && state !== 'Lista de deseos';
   return {
-    canCheck, collab,
+    collab,
     bought: owned || implied || borrowed,
     money: owned && !(collab && !digital),
     binding: copy && !digital,
     platform: copy && digital && !implied,
-    dateLabel: implied ? 'Fecha en que lo recibiste' : borrowed ? 'Fecha en que te lo prestaron' : 'Fecha de adquisición'
+    dateLabel: collab ? 'Fecha en que lo recibiste' : borrowed ? 'Fecha en que te lo prestaron' : 'Fecha de adquisición'
   };
 }
-function applyRules(m, digital, legacy) {
+/* Formato y colaboración, en la misma fila también en el móvil. */
+function besideFormat(label, ask) {
+  const row = document.createElement('div'); row.className = 'full fmtrow';
+  label.before(row); row.append(label, ask);
+}
+/* «¿Es colaboración?» con dos botones. Sin contestar (null), no se pide nada más. */
+function collabChoice(m, place, initial, onChange) {
+  const box = m.querySelector('[name=collab]');
+  box.closest('label').classList.add('folded');
+  const wrap = document.createElement('div'); wrap.className = 'collabask';
+  wrap.innerHTML = '<span class="small muted">¿Colaboración?</span><div class="yesno" role="group" aria-label="¿Es colaboración?"><button type="button" data-v="si">Sí</button><button type="button" data-v="no">No</button></div>';
+  place(wrap);
+  let answer = initial;
+  const paint = () => {
+    box.checked = answer === true;
+    $$('button', wrap).forEach(b => { const on = answer !== null && (b.dataset.v === 'si') === answer; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  };
+  wrap.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const next = b.dataset.v === 'si'; if (next === answer) return; answer = next; paint(); onChange(true); });
+  paint();
+  m.collabAnswer = () => answer;
+}
+const askCollab = m => { if (m.collabAnswer() !== null) return true; toast('Indica si es una colaboración (Sí o No).'); return false; };
+/* Opciones de posesión según la respuesta. full: en un ejemplar caben todos los estados. keep: el valor que ya tenía. */
+function stateOptions(sel, digital, answer, { full = false, keep, reset = false } = {}) {
+  sel.all ||= [...sel.options].map(o => [o.value, o.text]);
+  const fallback = answer && digital ? 'Colaboración' : 'En propiedad';
+  const fits = v => v === keep || (answer ? (digital ? v === 'Colaboración' : full ? v !== 'Colaboración' : v === 'En propiedad') : v !== 'Colaboración');
+  const current = reset ? fallback : sel.value;
+  sel.innerHTML = sel.all.filter(([v]) => fits(v)).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  sel.value = fits(current) ? current : fallback;
+}
+function applyRules(m, digital) {
   const sel = m.querySelector('[name=own]') || m.querySelector('[name=state]'), box = m.querySelector('[name=collab]');
-  const r = copyRules(sel.value, digital, box.checked, legacy);
-  const show = (n, on) => { const el = m.querySelector(`[name="${n}"]`); if (el) el.closest('label, .field').hidden = !on; };
-  show('bought', r.bought); show('price', r.money); show('shop', r.money); show('binding', r.binding); show('platform', r.platform);
-  show('collab', r.canCheck);
-  collabFields().slice(1).forEach(([k]) => show(k, r.collab));
+  const answered = m.collabAnswer() !== null, r = copyRules(sel.value, digital, box.checked);
+  const show = (n, on) => { const el = m.querySelector(`[name="${n}"]`) || m.querySelector(`[data-picker="${n}"]`); if (el) el.closest('label, .field').hidden = !on; };
+  sel.closest('label').hidden = !answered;
+  show('bought', answered && r.bought); show('price', answered && r.money); show('shop', answered && r.money);
+  show('binding', answered && r.binding); show('platform', answered && r.platform);
+  collabFields().slice(1).forEach(([k]) => show(k, answered && r.collab));
   const date = m.querySelector('[name=bought]');
   if (date) date.closest('label').firstChild.textContent = r.dateLabel;
 }
-/* En los libros físicos no existe el estado «Colaboración»: se marca con la casilla. */
-function physicalStates(sel, digital, keep) {
-  const o = [...sel.options].find(x => x.value === 'Colaboración');
-  if (o) o.hidden = o.disabled = !digital && !keep;
-}
-/* Al cambiar de formato en un alta, la marca de colaboración se traslada al sitio que toca. */
-function moveCollabMark(m, digital) {
-  const sel = m.querySelector('[name=own]'), box = m.querySelector('[name=collab]');
-  if (digital && box.checked && sel.value === 'En propiedad') { sel.value = 'Colaboración'; box.checked = false; }
-  else if (!digital && sel.value === 'Colaboración') { sel.value = 'En propiedad'; box.checked = true; }
-}
 /* Lo que se guarda: solo los campos que tocan en ese caso. */
-function copyData(v, state, digital, legacy) {
-  const r = copyRules(state, digital, v.collab, legacy);
+function copyData(v, state, digital) {
+  const r = copyRules(state, digital, v.collab);
   return {
     bought: r.bought ? v.bought : '', price: r.money ? v.price : '', shop: r.money ? v.shop : '',
     binding: r.binding ? v.binding : '', platform: r.platform ? v.platform : '',
@@ -199,7 +218,7 @@ function addBook(preset = {}) {
   const basic = [
     ...workFields().slice(0, 2),
     ['format', 'Formato', 'select', { options: FORMATS }],
-    ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Colaboración', 'Lista de deseos', 'Prestado', 'Devuelto', ['', 'No registrar ejemplar']] }],
+    ['own', '¿Lo tienes?', 'select', { full: true, options: ['En propiedad', 'Colaboración', 'Lista de deseos', 'Prestado', 'Devuelto', ['', 'No registrar ejemplar']] }],
     ...buyFields, editionFields().find(f => f[0] === 'binding'), platformField(),
     ...collabFields(),
     ['status', 'Lectura', 'select', { options: STATUS }],
@@ -221,6 +240,7 @@ function addBook(preset = {}) {
     if (v.start && v.finish && v.finish < v.start) { toast('La fecha de fin es anterior a la de inicio.'); return false; }
     if (!v.isEdition) v.existing = '';
     else if (!DB.get(v.existing)) { toast('Elige de qué libro es otra edición, o desmarca la casilla.'); return false; }
+    if (!askCollab(m)) return false;
     const existing = v.existing && DB.get(v.existing);
     if (!existing) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
@@ -247,16 +267,18 @@ function addBook(preset = {}) {
     wrap('start').hidden = st === 'Pendiente'; wrap('finish').hidden = rateBox.hidden = st !== 'Leído';
     wrap('saga').hidden = wrap('sagaNumber').hidden = wrap('sagaTotal').hidden = !el('isSaga').checked;
     const digital = isDigital({ format: el('format').value });
-    physicalStates(el('own'), digital);
     applyRules(m, digital);
-    wrap('copyTags').hidden = !el('own').value;
-    const opt = m.querySelector('.optrow'); if (opt) opt.hidden = !el('own').value;
+    const none = m.collabAnswer() === null || !el('own').value;
+    wrap('copyTags').hidden = none;
+    const opt = m.querySelector('.optrow'); if (opt) opt.hidden = none;
   };
-  el('format').addEventListener('change', () => moveCollabMark(m, isDigital({ format: el('format').value })));
+  const states = reset => { stateOptions(el('own'), isDigital({ format: el('format').value }), m.collabAnswer(), { reset }); toggle(); };
+  collabChoice(m, w => besideFormat(wrap('format'), w), preset.own === 'Colaboración' ? true : null, states);
+  el('format').addEventListener('change', () => states(true));
   const tagsWrap = m.querySelector('[name=copyTags]').closest('label');
   optionalFields(m, [[tagsWrap, 'Etiquetas del ejemplar', m.querySelector('[name=copyTags]').value]], tagsWrap);
-  toggle(); linkSameDay(m.querySelector('form'));
-  ['status', 'isSaga', 'own', 'collab', 'format'].forEach(n => el(n).addEventListener('change', toggle)); toggle();
+  linkSameDay(m.querySelector('form'));
+  ['status', 'isSaga', 'own'].forEach(n => el(n).addEventListener('change', toggle)); states();
   const closeOrig = m.close; m.close = () => { stop?.(); closeOrig(); };
   $$('[data-close]', m).forEach(b => b.addEventListener('click', () => stop?.()));
   linkSagaTotal(m);
@@ -341,8 +363,12 @@ function deleteWork(w) {
 }
 function editEdition(w, e) {
   const own = ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Colaboración', 'Lista de deseos', 'Devuelto', ['', 'No registrar ejemplar']] }];
-  const m = formModal(e ? 'Editar edición' : 'Añadir edición', [...(e ? [] : [own, ...buyFields, platformField(), ...collabFields()]), ...editionFields()], e || { own: 'En propiedad' }, v => {
+  const all = editionFields(), format0 = all.find(f => f[0] === 'format');
+  // Al añadir: primero formato y colaboración, después lo del ejemplar y por último la edición.
+  const fields = e ? all : [all[0], format0, [own[0], own[1], own[2], { ...own[3], full: true }], ...buyFields, platformField(), ...collabFields(), ...all.slice(1).filter(f => f !== format0)];
+  const m = formModal(e ? 'Editar edición' : 'Añadir edición', fields, e || { own: 'En propiedad' }, v => {
     if (e) DB.put({ ...e, ...v });
+    else if (!askCollab(m)) return false;
     else createBook({ ...v, ...copyData(v, v.own, isDigital(v)), own: v.own, editionTitle: v.title, workId: w.id, binding: isDigital(v) ? '' : v.binding });
   });
   coverUpload(m);
@@ -351,15 +377,17 @@ function editEdition(w, e) {
     const digital = isDigital({ format: format.value });
     m.querySelector('[name=narrator]').closest('label').hidden = format.value !== FORMATS[2];
     if (e) { m.querySelector('[name=binding]').closest('label').hidden = digital; return; }
-    const own = m.querySelector('[name=own]');
-    physicalStates(own, digital);
     applyRules(m, digital);
-    // Sin ejemplar propio, la encuadernación sigue siendo un dato de la edición.
+    // La encuadernación también es un dato de la edición, haya ejemplar o no.
     m.querySelector('[name=binding]').closest('label').hidden = digital;
   };
-  format.addEventListener('change', () => { if (!e) moveCollabMark(m, isDigital({ format: format.value })); byFormat(); });
-  if (!e) ['own', 'collab'].forEach(n => m.querySelector(`[name=${n}]`).addEventListener('change', byFormat));
-  byFormat();
+  const states = reset => { if (!e) stateOptions(m.querySelector('[name=own]'), isDigital({ format: format.value }), m.collabAnswer(), { reset }); byFormat(); };
+  if (!e) {
+    collabChoice(m, w => besideFormat(format.closest('label'), w), null, states);
+    m.querySelector('[name=own]').addEventListener('change', byFormat);
+  }
+  format.addEventListener('change', () => states(true));
+  states();
 }
 function deleteEdition(e) {
   confirmDo('¿Eliminar esta edición y sus ejemplares?\n\nTus lecturas hechas con ella se conservan en el historial.', () => {
@@ -395,7 +423,6 @@ function findEditions(w) {
 /* ---------- ejemplares y ubicaciones ---------- */
 function editCopy(e, c) {
   let photos = [...(c?.photos || [])];
-  const legacy = isDigital(e) && c?.collab && c.state !== 'Colaboración';
   const m = formModal(c ? 'Editar ejemplar' : 'Añadir ejemplar', [
     ['state', 'Estado de posesión', 'select', { options: OWN }],
     ['location', 'Ubicación (Sala > Mueble > Balda)', 'text', { suggest: ubicaciones().map(l => l.path), placeholder: 'Salón > Estantería grande > Balda 3' }],
@@ -406,8 +433,9 @@ function editCopy(e, c) {
     ['tags', 'Etiquetas (para listas, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }],
     ['notes', 'Notas del ejemplar', 'textarea']
   ].filter(x => (!x[0].startsWith('loan') || c?.loanTo) && !(isDigital(e) && ['location', 'position', 'condition'].includes(x[0])) && (x[0] !== 'platform' || isDigital(e)) && (x[0] !== 'binding' || !isDigital(e))), c ? { ...c, binding: e.binding, tags: (c.tags || []).join(', ') } : { state: 'En propiedad', binding: e.binding }, v => {
+    if (!askCollab(m)) return false;
     v.tags = list(v.tags);
-    const { extra, binding, ...data } = copyData(v, v.state, isDigital(e), legacy);
+    const { extra, binding, ...data } = copyData(v, v.state, isDigital(e));
     Object.assign(v, data, extra);
     if (!isDigital(e)) delete v.platform;
     // La encuadernación es de la edición: solo se cambia si estaba a la vista.
@@ -418,9 +446,11 @@ function editCopy(e, c) {
     DB.put({ ...c, ...v, type: 'copy', editionId: e.id, workId: e.workId, photos });
   });
   const sel = m.querySelector('[name=state]');
-  physicalStates(sel, isDigital(e), c?.state === 'Colaboración');
-  const byState = () => applyRules(m, isDigital(e), legacy);
-  ['state', 'collab'].forEach(n => m.querySelector(`[name=${n}]`).addEventListener('change', byState)); byState();
+  const byState = () => applyRules(m, isDigital(e));
+  // Al editar se conserva el estado que ya tenía, aunque se salga de lo habitual.
+  const states = reset => { stateOptions(sel, isDigital(e), m.collabAnswer(), { full: true, keep: reset ? undefined : c?.state, reset: reset && !c }); byState(); };
+  collabChoice(m, w => sel.closest('label').before(w), c ? !!(c.collab || c.state === 'Colaboración') : null, () => states(true));
+  sel.addEventListener('change', byState); states();
   const box = document.createElement('div');
   box.innerHTML = `<label class="small muted">Fotos de tu ejemplar (dedicatorias, anotaciones…)<input type="file" accept="image/*" multiple></label><div class="thumbs" style="margin-top:8px"></div>`;
   $('.actions', m).before(box);
