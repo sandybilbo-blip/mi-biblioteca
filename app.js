@@ -3,7 +3,7 @@
 /* Camino recorrido: el enlace «←» vuelve a la pantalla de la que vienes. */
 const Trail = {
   stack: [],
-  names: { inicio: 'Inicio', biblioteca: 'Biblioteca', diario: 'Diario', estadisticas: 'Estadísticas', perfil: 'Perfil', retos: 'Retos', autores: 'Autores', sagas: 'Sagas', colecciones: 'Listas', colaboraciones: 'Colabs', novedades: 'Novedades' },
+  names: { inicio: 'Inicio', biblioteca: 'Biblioteca', diario: 'Diario', estadisticas: 'Estadísticas', perfil: 'Perfil', deseos: 'Deseos', citas: 'Mis citas', vida: 'Vida lectora', retos: 'Retos', autores: 'Autores', sagas: 'Sagas', colecciones: 'Listas', colaboraciones: 'Colabs', novedades: 'Novedades' },
   label(hash) {
     const [page, a] = hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch { return p; } });
     if (page === 'libro') return DB.get(a)?.title;
@@ -38,7 +38,7 @@ const App = {
     let [page, a, b] = this.route(); if (!V[page]) page = 'inicio';
     const y = scrollY;
     $('#view').innerHTML = V[page](a, b);
-    const section = { libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
+    const section = { deseos: 'perfil', citas: 'perfil', vida: 'perfil', libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
     $('#rateBtn').hidden = section !== 'biblioteca' || page === 'libro';
     Trail.apply(); fitRecent(); scrollTo(0, y); Timer.draw(); bindHidePanel(); showToday();
@@ -63,6 +63,12 @@ addEventListener('resize', fitRecent);
 const ACTIONS = {
   add: () => addBook(),
   share: (id, el) => { const [kind, ...rest] = id.split('|'); if (kind === 'saga') el.closest('.back')?.close(); shareImage(kind, rest.join('|')); },
+  'home-goal': id => { const open = store.get('homeGoals', []); store.set('homeGoals', open.includes(id) ? open.filter(x => x !== id) : [...open, id]); App.refresh(); },
+  spent: () => { spentShown = !spentShown; App.refresh(); },
+  'fav-slot': i => pickFavorite(+i),
+  'vida-month': i => pickVidaMonth(+i),
+  'vida-duel': key => playDuel(key),
+  'see-goal': id => { const open = store.get('openGoals', []); if (!open.includes(id)) store.set('openGoals', [...open, id]); location.hash = '#/retos'; },
   'streak-toggle': () => { store.set('streakOpen', !store.get('streakOpen', true)); App.refresh(); },
   'saga-review': () => {
     for (const box of $$('[data-closed]')) if (box.checked) { const x = sagaInfo(box.dataset.closed); DB.put({ ...sagaRecord(x.name), closed: x.total, dropped: false }); }
@@ -83,6 +89,10 @@ const ACTIONS = {
   'edit-edition': id => { const e = DB.get(id); editEdition(DB.get(e.workId), e); },
   'del-edition': id => deleteEdition(DB.get(id)),
   'main-edition': id => { const e = DB.get(id); DB.put({ ...DB.get(e.workId), coverEditionId: id }); App.refresh(); },
+  'main-title': id => {
+    const e = DB.get(id), w = DB.get(e.workId), base = w.baseTitle || w.title;
+    DB.put({ ...w, baseTitle: base, title: e.title || base }); App.refresh();
+  },
   'add-copy': id => editCopy(DB.get(id)),
   'edit-copy': id => { const c = DB.get(id); editCopy(DB.get(c.editionId), c); },
   'del-copy': id => confirmDo('¿Eliminar este ejemplar?', () => DB.remove(id)),
@@ -118,6 +128,7 @@ const ACTIONS = {
   'add-note': id => editNote(null, id && DB.get(id)),
   'edit-note': id => editNote(DB.get(id)),
   'del-note': id => confirmDo('¿Eliminar esta anotación?', () => DB.remove(id)),
+  discard: id => { const w = DB.get(id), off = statusOf(w) === 'Descartado'; DB.put({ ...w, discarded: !off }); App.refresh(); toast(off ? 'Vuelve a tus pendientes.' : 'Libro descartado.'); },
   favorite: id => { const w = DB.get(id); DB.put({ ...w, favorite: !w.favorite }); App.refresh(); },
   emotion: (id, el) => { const w = DB.get(id), v = el.dataset.v, list = w.emotions || []; DB.put({ ...w, emotions: list.includes(v) ? list.filter(x => x !== v) : [...list, v] }); App.refresh(); },
   'new-collection': () => editCollection(),
@@ -157,6 +168,19 @@ function bind() {
     const a = e.target.closest('[data-act]'); if (a) return ACTIONS[a.dataset.act]?.(a.dataset.id, a);
     const t = e.target.closest('[data-t]'); if (t) return Timer.click(t.dataset.t);
     if (e.target.matches('[data-photo]')) return showPhoto(e.target.src);
+    const month = e.target.closest('.mrow');
+    if (month) {
+      const big = month.classList.contains('open'), head = e.target.closest('.mhead');
+      // Cerrado: tocar en cualquier sitio lo agranda. Abierto: la portada lleva a la ficha y el mes lo cierra.
+      if (!big || head) {
+        e.preventDefault();
+        month.classList.toggle('open', !big);
+        openMonths[big ? 'delete' : 'add'](month.dataset.month);
+        $('.mhead', month).setAttribute('aria-expanded', !big);
+        $$('.mcovers a', month).forEach(a => a.tabIndex = big ? -1 : 0);
+        return;
+      }
+    }
     const tab = e.target.closest('a[data-replace]'); if (tab) { e.preventDefault(); history.replaceState(null, '', tab.hash); App.refresh(); }
   });
   const view = $('#view');
@@ -168,6 +192,11 @@ function bind() {
     const t = e.target, d = t.dataset;
     if (d.lib && d.lib !== 'q') { lib[d.lib] = t.value; $('#libResults').innerHTML = libResults(); }
     if ('year' in d) { stats.year = t.value; App.refresh(); }
+    if ('vidayear' in d) location.hash = '#/vida/' + t.value;
+    if ('profilephoto' in d && t.files[0]) {
+      try { DB.put({ ...profile(), photo: await shrinkImage(t.files[0], 320) }); App.refresh(); } catch (err) { toast(err.message); }
+      return;
+    }
     if (d.text) DB.put({ ...DB.get(d.id), [d.text]: t.value });
     if (d.check) { DB.put({ ...DB.get(d.id), [d.check]: t.checked }); if (d.check.startsWith('collab')) App.refresh(); }
     if ('sagafilter' in d) { sagaFilter = t.value; App.refresh(); }

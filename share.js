@@ -189,6 +189,8 @@ function monthDays(month) {
 }
 const completeSaga = key => sagaInfo(key).state === 'done';
 
+const MONTHS_SHORT = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+
 /* ---------- cada tipo de imagen ----------
    Devuelve { title, books: [obras que aparecen], values: [[clase, valor]], comment, fields, draw(c, estado) } */
 const Kinds = {
@@ -300,9 +302,54 @@ const Kinds = {
           Art.gap(14),
           Art.grid(c, books.map((w, i) => ({ draw: (x, y, cw, ch) => Art.cover(c, s.book(w, reads[i]), x, y, cw, ch) })), max, note ? Math.max(90, 300 - note.h) : 300),
           Art.gap(14),
-          Art.figures(c, [[String(books.length), books.length === 1 ? 'libro' : 'libros'], ...(pages ? [[thousands(pages), 'páginas']] : []), ...(rated.length ? [['★ ' + comma(rated.reduce((a, b) => a + b) / rated.length), 'nota media']] : [])]),
+          Art.figures(c, [[String(books.filter(w => !isExtra(w)).length || books.length), (books.filter(w => !isExtra(w)).length || books.length) === 1 ? 'libro' : 'libros'], ...(pages ? [[thousands(pages), 'páginas']] : []), ...(rated.length ? [['★ ' + comma(rated.reduce((a, b) => a + b) / rated.length), 'nota media']] : [])]),
           note ? Art.gap(12) : null, note
         ]);
+      }
+    };
+  },
+
+  vida(y) {
+    const v = vida(y), champ = v.winner && DB.get(v.winner);
+    const ids = uniq([...v.months.map(m => m.id), ...v.duels.map(d => d.id)].filter(Boolean));
+    const reads = finished().filter(r => (r.finish || '').startsWith(y)).sort(byFinish);
+    const readingFor = w => reads.filter(r => r.workId === w.id).pop();
+    return {
+      title: 'Libro del año ' + y, works: ids.map(id => DB.get(id)), empty: !champ,
+      draw(c, s) {
+        Art.write(c, 'MI VIDA LECTORA', Art.W / 2, 24, 10, { color: Art.ACCENT, spacing: 2.5 });
+        Art.write(c, y, Art.W / 2, 45, 24, { serif: true });
+        const W = 22, H = 33, pos = {};
+        // Meses en los bordes; cada ronda avanza una columna hacia el centro.
+        const cx = (col, right) => { const x = 7 + col * 31; return right ? Art.W - x - W : x; };
+        for (let i = 0; i < 12; i++) pos[i] = { x: cx(0, i > 5), y: 66 + (i % 6) * 42, right: i > 5 };
+        const COL = { a: 1, b: 1, e: 1, f: 1, g: 1, h: 1, c: 2, i: 2, l: 3, r: 3 };
+        for (const d of v.duels) if (d.key !== 'z') {
+          const [, x, z] = ROUNDS.flatMap(r => r[1]).find(q => q[0] === d.key), a = pos[x], b = pos[z];
+          pos[d.key] = { x: cx(COL[d.key], a.right), y: (a.y + b.y) / 2, right: a.right, from: [a, b] };
+        }
+        c.save(); c.strokeStyle = '#a98bd6'; c.lineWidth = 1.2;
+        const line = (...pts) => { c.beginPath(); pts.forEach(([x, y], n) => n ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); };
+        for (const p of Object.values(pos)) for (const q of p.from || []) {
+          const out = q.right ? q.x : q.x + W, into = p.right ? p.x + W : p.x, mid = q.right ? into + 4.5 : into - 4.5;
+          line([out, q.y + H / 2], [mid, q.y + H / 2], [mid, p.y + H / 2], [into, p.y + H / 2]);
+        }
+        const L = pos.l, R = pos.r, join = L.y + H / 2;
+        line([L.x + W, join], [Art.W / 2, join], [Art.W / 2, 318]);
+        line([R.x, R.y + H / 2], [Art.W / 2, R.y + H / 2], [Art.W / 2, join]);
+        c.restore();
+        const slot = (p, id) => {
+          if (id) Art.cover(c, s.book(DB.get(id), readingFor(DB.get(id))), p.x, p.y, W, H, { r: 3 });
+          else Art.box(c, p.x, p.y, W, H, 3, 'rgba(255,255,255,.55)');
+        };
+        for (let i = 0; i < 12; i++) { slot(pos[i], v.months[i].id); Art.write(c, MONTHS_SHORT[i], pos[i].x + W / 2, pos[i].y + H + 5, 5.5, { color: Art.MUTED }); }
+        for (const d of v.duels) if (d.key !== 'z') slot(pos[d.key], d.id);
+        Art.write(c, '♛ LIBRO DEL AÑO', Art.W / 2, 328, 9, { color: Art.ACCENT, spacing: 1.5, bold: true });
+        Art.cover(c, s.book(champ, readingFor(champ)), Art.W / 2 - 34, 337, 68, 102);
+        const secret = hiddenWork(champ, s.off), rating = ratingOf(champ, readingFor(champ));
+        Art.write(c, secret ? 'Libro secreto' : Art.wrap(c, champ.title, 240, 13, { serif: true }, 1)[0], Art.W / 2, 451, 13, { serif: true });
+        if (!secret) Art.write(c, Art.wrap(c, authorsText(champ), 240, 9, {}, 1)[0], Art.W / 2, 464, 9, { color: Art.MUTED });
+        if (rating) Art.stars(c, rating, Art.W / 2, 475, 9);
       }
     };
   },
@@ -385,6 +432,9 @@ const Kinds = {
     const works = uniq(done.map(r => r.workId)).map(id => DB.get(id));
     const readingFor = w => done.filter(r => r.workId === w.id).pop();
     const ranked = [...works].sort((a, b) => ratingOf(b, readingFor(b)) - ratingOf(a, readingFor(a)) || (readingFor(b).finish).localeCompare(readingFor(a).finish));
+    // Si ya has jugado los duelos, el ganador es el libro del año.
+    const champion = vida(y).winner;
+    if (champion) ranked.sort((a, b) => (b.id === champion) - (a.id === champion));
     const sessions = DB.all('session').filter(x => DB.get(x.workId) && x.date.startsWith(y));
     const days = uniq([...sessions.map(x => x.date), ...done.map(r => r.finish)]);
     const pages = pagesByDay().filter(p => p.date.startsWith(y)).reduce((a, p) => a + p.pages, 0);
@@ -499,7 +549,7 @@ function shareImage(kind, id) {
   $('.modal', m).classList.add('sharemodal');
   const canvas = $('canvas', m), ctx = canvas.getContext('2d');
   let turn = 0, loaded = new Map();
-  const sourceOf = (w, r, e) => (e || (r && (DB.get(r.editionId) || r.snapshot)))?.cover || mainEdition(w)?.cover || '';
+  const sourceOf = (w, r, e) => coverOf(e || (r && (DB.get(r.editionId) || r.snapshot))) || coverOf(mainEdition(w));
   state.book = (w, r, e) => ({ w, img: loaded.get(sourceOf(w, r, e)), hidden: hiddenWork(w, state.off) });
   const paint = () => { ctx.setTransform(4, 0, 0, 4, 0, 0); ctx.clearRect(0, 0, 270, 480); Art.background(ctx); spec.draw(ctx, state); };
   const refresh = async () => {

@@ -86,13 +86,20 @@ const editionsOf = w => DB.where('edition', 'workId', w.id);
 const copiesOf = e => DB.where('copy', 'editionId', e.id);
 const readingsOf = w => DB.where('reading', 'workId', w.id).sort((a, b) => (a.start || a.finish || '').localeCompare(b.start || b.finish || '') || a.created - b.created);
 const mainEdition = w => DB.get(w.coverEditionId) || editionsOf(w)[0];
+/* Una edición puede usar la portada de otra sin duplicar la imagen. */
+const coverOf = e => e ? e.cover || (e.coverFrom ? DB.get(e.coverFrom)?.cover : '') || '' : '';
+/* #0 y decimales (.5) son extras de la saga: no cuentan en el total. */
+const isExtra = w => { const n = String(w.sagaNumber ?? '').trim(); return n !== '' && (num(n) === 0 || num(n) % 1 !== 0); };
 const authorsText = w => (w.authors || []).join(', ') || 'Autor desconocido';
 function statusOf(w) {
   const r = readingsOf(w);
   for (const s of ['Leyendo', 'En pausa']) if (r.some(x => x.status === s)) return s;
   if (r.some(x => x.status === 'Leído')) return 'Leído';
-  return r.length ? r[r.length - 1].status : 'Pendiente';
+  const s = r.length ? r[r.length - 1].status : 'Pendiente';
+  return s === 'Pendiente' && (w.discarded || sagaDropped(w)) ? 'Descartado' : s;
 }
+/* Sin empezar y de una saga abandonada, o descartado a mano. */
+const sagaDropped = w => !!(w.saga && DB.get(sagaId(w.saga))?.dropped);
 const ownedCopies = w => editionsOf(w).flatMap(copiesOf);
 const isWish = w => ownedCopies(w).some(c => c.state === 'Lista de deseos');
 
@@ -159,7 +166,7 @@ function recalcReading(id, fallback = 0) {
 }
 const reachedEnd = (r, value) => totalOf(r) > 0 && num(value) >= totalOf(r);
 const unitFor = e => e?.format === 'Audiolibro' ? 'minutes' : e?.format === FORMATS[1] && !num(e.pages) ? 'percent' : num(e?.pages) ? 'pages' : 'percent';
-const snapshot = e => e ? { language: e.language, publisher: e.publisher, format: e.format, pages: e.pages, minutes: e.minutes, cover: e.cover, year: e.year } : null;
+const snapshot = e => e ? { language: e.language, publisher: e.publisher, format: e.format, pages: e.pages, minutes: e.minutes, cover: coverOf(e), year: e.year } : null;
 const editionLabel = e => e ? [e.language || 'Idioma sin indicar', e.publisher, e.year, e.format].filter(Boolean).join(' · ') : 'Edición sin indicar';
 
 /* Total de libros de cada saga (opcional), aparte de los registrados. */

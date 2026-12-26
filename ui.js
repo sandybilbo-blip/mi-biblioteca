@@ -14,7 +14,7 @@ function coverHTML(title, src, extra = '') {
   const p = PALETTES[[...String(title || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTES.length];
   return `<div class="cover" style="background:linear-gradient(145deg,${p[0]},${p[1]})"><span>${esc(title)}</span>${safeSrc(src) ? `<img src="${esc(src)}" alt="Portada de ${esc(title)}" loading="lazy" onerror="this.remove()">` : ''}${extra}</div>`;
 }
-const workCover = (w, extra) => coverHTML(w.title, mainEdition(w)?.cover, extra);
+const workCover = (w, extra) => coverHTML(w.title, coverOf(mainEdition(w)), extra);
 const starsText = v => { v = num(v); const full = Math.floor(v), half = v % 1 >= .5; return '★'.repeat(full) + (half ? '½' : '') + '☆'.repeat(5 - full - (half ? 1 : 0)); };
 const stars = v => num(v) ? `<span class="stars" title="${v} de 5">${starsText(v)}</span>` : '';
 

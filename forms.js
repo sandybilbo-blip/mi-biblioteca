@@ -254,6 +254,9 @@ function addBook(preset = {}) {
       if (same && confirm(`Ya tienes «${same.title}». ¿Añadirlo como otra edición del mismo libro?\n\nAceptar: otra edición. Cancelar: libro aparte.`)) v.existing = same.id;
     }
     const { work, edition } = createBook({ ...v, ...copyData(v, v.own, isDigital(v)), own: v.own, workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
+    // Otra edición sin portada propia: usa la que ya tenía el libro.
+    const top = v.existing && !edition.cover && mainEdition(work);
+    if (top && top.id !== edition.id && coverOf(top)) DB.put({ ...edition, coverFrom: top.cover ? top.id : top.coverFrom });
     let reading; if (v.status !== 'Pendiente') reading = DB.put({ type: 'reading', workId: work.id, editionId: edition.id, snapshot: snapshot(edition), status: v.status, start: v.start || (v.status === 'Leyendo' ? today() : ''), finish: v.status === 'Leído' ? v.finish : '', unit: unitFor(edition), current: 0, rating: v.status === 'Leído' ? v.rating : 0, review: '' });
     if (reading) sameDaySession(reading.id);
     if (v.isSaga && v.sagaTotal) setSagaTotal(work.saga || v.saga, v.sagaTotal);
@@ -352,6 +355,11 @@ function editWork(w) {
   const form = formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', '), settings: (w.settings || []).join(', ') }, v => {
     const { published: date, sagaTotal: total, ...rest } = v;
     setSagaTotal(v.saga, total);
+    // Al corregir el título, se corrige el que se esté usando (el original o el de una edición).
+    if (w.baseTitle && rest.title !== w.title) {
+      if (w.title === w.baseTitle) rest.baseTitle = rest.title;
+      else for (const x of editionsOf(w)) if (x.title === w.title) DB.put({ ...x, title: rest.title });
+    }
     DB.put({ ...w, ...rest, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings) });
     if (e && date !== (e.published || '')) DB.put({ ...e, published: date, year: date ? date.slice(0, 4) : e.year });
   });
@@ -373,12 +381,18 @@ function editEdition(w, e) {
   const all = editionFields(), format0 = all.find(f => f[0] === 'format');
   // Al añadir: primero formato y colaboración, después lo del ejemplar y por último la edición.
   const fields = e ? all : [all[0], format0, [own[0], own[1], own[2], { ...own[3], full: true }], ...buyFields, platformField(), ...collabFields(), ...all.slice(1).filter(f => f !== format0)];
+  const main = mainEdition(w), source = coverOf(main) ? (main.cover ? main.id : main.coverFrom) : '';
+  let fresh = !source;
   const m = formModal(e ? 'Editar edición' : 'Añadir edición', fields, e || { own: 'En propiedad' }, v => {
-    if (e) DB.put({ ...e, ...v });
+    if (e) DB.put({ ...e, ...v, ...(v.cover ? { coverFrom: '' } : {}) });
     else if (!askCollab(m)) return false;
-    else createBook({ ...v, ...copyData(v, v.own, isDigital(v)), own: v.own, editionTitle: v.title, workId: w.id, binding: isDigital(v) ? '' : v.binding });
+    else {
+      const { edition } = createBook({ ...v, cover: fresh ? v.cover : '', ...copyData(v, v.own, isDigital(v)), own: v.own, editionTitle: v.title, workId: w.id, binding: isDigital(v) ? '' : v.binding });
+      if (!fresh) DB.put({ ...edition, coverFrom: source });
+    }
   });
   coverUpload(m);
+  if (!e && source) askNewCover(m, coverHTML(w.title, coverOf(main)), yes => fresh = yes);
   const format = m.querySelector('[name=format]');
   const byFormat = () => {
     const digital = isDigital({ format: format.value });
@@ -396,9 +410,28 @@ function editEdition(w, e) {
   format.addEventListener('change', () => states(true));
   states();
 }
+/* «¿Portada nueva?»: si no, la edición usa la que ya tienes. */
+function askNewCover(m, preview, onChange) {
+  const input = m.querySelector('[name=cover]'), upload = m.querySelector('.coverline').parentElement, urlField = input.closest('label');
+  const wrap = document.createElement('div'); wrap.className = 'full newcover';
+  wrap.innerHTML = `<div class="collabask"><span class="small muted">¿Portada nueva?</span><div class="yesno" role="group" aria-label="¿Portada nueva?"><button type="button" data-v="si">Sí</button><button type="button" data-v="no">No</button></div></div><div class="keepcover">${preview}<span class="tiny muted">Se usará la portada que ya tienes.</span></div>`;
+  upload.before(wrap);
+  const set = yes => {
+    $$('button', wrap).forEach(b => { const on = (b.dataset.v === 'si') === yes; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    $('.keepcover', wrap).hidden = yes; upload.hidden = !yes;
+    urlField.hidden = !yes; onChange(yes);
+  };
+  wrap.addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) set(b.dataset.v === 'si'); });
+  input.addEventListener('change', () => { if (input.value) set(true); });
+  set(false);
+}
 function deleteEdition(e) {
   confirmDo('¿Eliminar esta edición y sus ejemplares?\n\nTus lecturas hechas con ella se conservan en el historial.', () => {
     DB.where('reading', 'editionId', e.id).forEach(r => DB.put({ ...r, snapshot: snapshot(e) }));
+    // Las ediciones que usaban su portada se quedan con ella; si daba el título, vuelve el original.
+    DB.all('edition').filter(x => x.coverFrom === e.id && !x.cover).forEach(x => DB.put({ ...x, cover: e.cover, coverFrom: '' }));
+    const w = DB.get(e.workId);
+    if (w?.baseTitle && e.title === w.title) DB.put({ ...w, title: w.baseTitle });
     DB.remove(e.id, ...copiesOf(e).map(c => c.id));
   });
 }
@@ -417,6 +450,7 @@ function findEditions(w) {
         m.close(); editEdition(w, null);
         const form = $$('.back form').pop();
         for (const [k, v] of Object.entries(e)) if (form.elements[k]) form.elements[k].value = v ?? '';
+        form.elements.cover.dispatchEvent(new Event('change'));
         form.elements.format.dispatchEvent(new Event('change'));
       });
     };
@@ -639,11 +673,11 @@ function shelfModal(title, items, { empty = '', footer = '', count = false, bare
 function showSaga(key) {
   const books = sagaBooks(key); if (!books.length) return;
   const name = books[0].saga;
-  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { bare: false, labels: true, footer: completeSaga(key) ? `<div class="actions center">${shareBtn('saga', key, ' Crear imagen')}</div>` : '' });
+  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { bare: false, labels: true, footer: `<div class="sagaacts">${completeSaga(key) ? shareBtn('saga', key) : '<span></span>'}<span class="marksaga"></span></div>` });
   $('.modal', m).classList.add('sagamodal');
   $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">' + ICONS['✎'][0] + '</button>');
   const info = sagaInfo(key), done = info.closed, dropped = info.dropped;
-  $('h3', m).insertAdjacentHTML('beforeend', `<button type="button" class="pencil sclose${done ? ' on' : ''}" aria-pressed="${done}" aria-label="Saga terminada" title="${done ? 'Desmarcar como terminada' : 'Marcar como terminada'}">✓</button><button type="button" class="pencil sdrop${dropped ? ' on' : ''}" aria-pressed="${dropped}" aria-label="Saga abandonada" title="${dropped ? 'Volver a seguirla' : 'Abandonar la saga'}">✕</button>`);
+  $('.marksaga', m).insertAdjacentHTML('beforeend', `<button type="button" class="pencil sclose${done ? ' on' : ''}" aria-pressed="${done}" aria-label="Saga terminada" title="${done ? 'Desmarcar como terminada' : 'Marcar como terminada'}">✓</button><button type="button" class="pencil sdrop${dropped ? ' on' : ''}" aria-pressed="${dropped}" aria-label="Saga abandonada" title="${dropped ? 'Volver a seguirla' : 'Abandonar la saga'}">✕</button>`);
   const mark = (change, text) => { DB.put({ ...sagaRecord(name), ...change }); m.close(); toast(text); App.refresh(); setTimeout(() => showSaga(key)); };
   $('.sclose', m).onclick = () => mark(done ? { closed: 0 } : { closed: info.total, dropped: false }, done ? 'Ya no está marcada como terminada.' : info.read >= info.total ? 'Saga terminada 🎉' : 'Marcada: saldrá terminada cuando la leas entera.');
   $('.sdrop', m).onclick = () => mark({ dropped: !dropped }, dropped ? 'Vuelves a seguir la saga.' : 'Saga abandonada.');
@@ -668,20 +702,33 @@ function renameSaga(old, name, total) {
 }
 const sagaBooks = key => DB.all('work').filter(w => w.saga && norm(w.saga) === key).sort((a, b) => sagaOrder(a) - sagaOrder(b));
 function pickNext() {
-  const works = DB.all('work').filter(w => statusOf(w) === 'Pendiente').sort((a, b) => a.title.localeCompare(b.title, 'es'));
-  const chosen = new Set(nextIds());
-  const m = modal('Mis próximas lecturas', `<p class="small muted">Elige hasta 3 de tus pendientes.</p><input placeholder="Buscar…" aria-label="Buscar libro"><div id="picks" class="covergrid"></div><div class="actions"><button class="btn primary" data-save>Guardar</button></div>`);
-  const draw = q => $('#picks', m).innerHTML = works.filter(w => norm(w.title + authorsText(w)).includes(norm(q))).map(w => `<label class="coverpick" title="${esc(w.title + ' — ' + authorsText(w))}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small></label>`).join('') || '<p class="muted">No hay libros pendientes.</p>';
+  const all = DB.all('work').sort((a, b) => a.title.localeCompare(b.title, 'es'));
+  const chosen = new Set(nextIds()), picked = { ...DB.get('pref-next')?.picked };
+  const m = modal('Mis próximas lecturas', `<p class="small muted">Elige hasta 3. Para una relectura, búscala por su título.</p><input placeholder="Buscar…" aria-label="Buscar libro"><div id="picks" class="covergrid"></div><div class="actions"><button class="btn primary" data-save>Guardar</button></div>`);
+  const draw = q => {
+    const text = norm(q);
+    const shown = all.filter(w => { const s = statusOf(w); return (s === 'Pendiente' || chosen.has(w.id) || (text && s === 'Leído')) && norm(w.title + authorsText(w)).includes(text); });
+    $('#picks', m).innerHTML = shown.map(w => `<label class="coverpick" title="${esc(w.title + ' — ' + authorsText(w))}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}${statusOf(w) === 'Leído' ? ' · <b>Leído</b>' : ''}</small></label>`).join('') || '<p class="muted">No hay libros que coincidan.</p>';
+  };
   $('input', m).oninput = e => draw(e.target.value);
   $('#picks', m).onchange = e => {
-    if (!e.target.checked) return chosen.delete(e.target.value);
+    const id = e.target.value;
+    if (!e.target.checked) return chosen.delete(id);
     if (chosen.size >= 3) { e.target.checked = false; return toast('Como máximo 3. Quita uno antes.'); }
-    chosen.add(e.target.value);
+    chosen.add(id); picked[id] = Date.now();
   };
-  $('[data-save]', m).onclick = () => { DB.put({ id: 'pref-next', type: 'pref', ids: [...chosen] }); m.close(); App.refresh(); };
+  $('[data-save]', m).onclick = () => { DB.put({ id: 'pref-next', type: 'pref', ids: [...chosen], picked }); m.close(); App.refresh(); };
   draw('');
 }
-const nextIds = () => (DB.get('pref-next')?.ids || []).filter(id => DB.get(id) && statusOf(DB.get(id)) === 'Pendiente');
+/* Una relectura elegida se queda hasta que empiezas a leerla. */
+const nextIds = () => {
+  const pref = DB.get('pref-next');
+  return (pref?.ids || []).filter(id => {
+    const w = DB.get(id); if (!w) return false;
+    const s = statusOf(w);
+    return s === 'Pendiente' || (s === 'Leído' && !!pref.picked?.[id] && !readingsOf(w).some(r => r.created > pref.picked[id]));
+  });
+};
 function editNote(n, w) {
   formModal(n ? 'Editar anotación' : 'Nueva anotación', [
     ['workId', 'Libro', 'select', { full: true, options: [['', 'Sin libro (diario general)'], ...DB.all('work').map(x => [x.id, x.title])] }],
