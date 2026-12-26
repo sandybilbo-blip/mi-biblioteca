@@ -64,6 +64,18 @@ const ACTIONS = {
   add: () => addBook(),
   share: (id, el) => { const [kind, ...rest] = id.split('|'); if (kind === 'saga') el.closest('.back')?.close(); shareImage(kind, rest.join('|')); },
   'home-goal': id => { const open = store.get('homeGoals', []); store.set('homeGoals', open.includes(id) ? open.filter(x => x !== id) : [...open, id]); App.refresh(); },
+  'pick-short': () => { pick.short = !pick.short; App.refresh(); },
+  'pick-other': () => { const w = another(pickPool()); if (w) pick.id = w.id; App.refresh(); },
+  'pick-queue': id => pickToNext(id),
+  'club-month': step => { const [y, m] = (clubMonth || today().slice(0, 7)).split('-').map(Number); clubMonth = today(new Date(y, m - 1 + +step, 1, 12)).slice(0, 7); App.refresh(); },
+  'club-add': () => addClubBook(),
+  'club-entry': id => editClubBook(id),
+  'club-rename': id => renameClub(id),
+  'club-del': id => deleteClub(id),
+  'drive-save': () => saveToDrive(),
+  'drive-later': () => { store.set('driveLater', today(new Date(Date.now() + 3 * 864e5))); App.refresh(); },
+  'card-year': step => { cardYear = String(+(cardYear || today().slice(0, 4)) + +step); App.refresh(); },
+  'vida-year': step => { location.hash = '#/vida/' + (+vidaYear + +step); },
   spent: () => { spentShown = !spentShown; App.refresh(); },
   'fav-slot': i => pickFavorite(+i),
   'vida-month': i => pickVidaMonth(+i),
@@ -192,7 +204,12 @@ function bind() {
     const t = e.target, d = t.dataset;
     if (d.lib && d.lib !== 'q') { lib[d.lib] = t.value; $('#libResults').innerHTML = libResults(); }
     if ('year' in d) { stats.year = t.value; App.refresh(); }
-    if ('vidayear' in d) location.hash = '#/vida/' + t.value;
+    if (d.pickf) { pick[d.pickf] = t.value; App.refresh(); }
+    if ('driveclient' in d) {
+      const client = t.value.trim();
+      if (client && !client.endsWith('.apps.googleusercontent.com')) return toast('Ese no parece el ID de cliente: termina en .apps.googleusercontent.com');
+      DB.put({ ...drivePref(), client }); store.set('driveLater', ''); App.refresh(); return;
+    }
     if ('profilephoto' in d && t.files[0]) {
       try { DB.put({ ...profile(), photo: await shrinkImage(t.files[0], 320) }); App.refresh(); } catch (err) { toast(err.message); }
       return;

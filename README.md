@@ -1,4 +1,4 @@
-# Mi biblioteca · versión 11.12
+# Mi biblioteca · versión 11.13
 
 Tu biblioteca personal: obras, ediciones, ejemplares, lecturas, diario, estadísticas y colecciones.
 Gratis, sin anuncios y sin cuentas obligatorias.
@@ -38,6 +38,17 @@ mientras tanto la app sigue funcionando con los datos del dispositivo.
 Mejora la búsqueda, sobre todo de ediciones en español.
 En https://console.cloud.google.com crea un proyecto, activa **Books API**, crea una **clave de API**
 y pégala en Perfil. No actives la facturación.
+
+## 6. Copia de seguridad en Google Drive (opcional, gratis)
+Se hace una sola vez, en https://console.cloud.google.com (puedes usar el mismo proyecto de la clave de Google Books). No actives la facturación.
+1. Busca **Google Drive API** y pulsa **Habilitar**.
+2. Abre **Google Auth Platform** (antes «Pantalla de consentimiento»): nombre `Mi biblioteca`, tu correo, público **Externo**. En **Público**, añade tu correo como **usuario de prueba**.
+3. **Clientes** → **Crear cliente** → tipo **Aplicación web**. En **Orígenes de JavaScript autorizados** añade `https://TU-USUARIO.github.io` (solo eso, sin `/mi-biblioteca`).
+4. Copia el **ID de cliente** (termina en `.apps.googleusercontent.com`) y pégalo en la app: Perfil → Ajustes → Copia en Google Drive. No necesitas el «secreto de cliente»: no lo copies en ningún sitio.
+5. Pulsa **Guardar en Drive**. Si Google avisa de que la app no está verificada, es tu propia app: continúa.
+
+La app solo puede ver los archivos que ella misma crea. Guarda las 5 últimas copias y avisa cada 2 semanas.
+Para recuperar una copia: descárgala de Drive y usa **Importar copia**.
 
 ## Si el buscador no encuentra un libro
 Consulta Google Books, Open Library y Apple Books, y debajo del botón indica cuántos resultados dio cada uno.

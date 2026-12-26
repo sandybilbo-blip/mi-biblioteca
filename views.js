@@ -61,18 +61,7 @@ function pagesByDay() {
   return [...sessions.map(s => ({ date: s.date, workId: s.workId, pages: num(s.pages) })), ...extra];
 }
 const slotLabel = v => esc(v).replace(/\//g, '/<wbr>');
-const goalHTML = g => {
-  const s = goalStatus(g), [start, end] = goalRange(g), p = Math.min(100, s.done / (s.target || 1) * 100), complete = s.target && s.done >= s.target;
-  const slot = x => {
-    const w = x.reading && DB.get(x.reading.workId), can = w || s.candidates(x).length;
-    const tag = can ? 'button' : 'div';
-    return `<${tag} class="slot${w ? ' ok' : ''}"${can ? ` type="button" data-act="slot" data-id="${esc(g.id + '|' + x.key)}" title="Elegir libro para ${esc(x.value)}"` : ''}>${w ? `<span class="mini ok">${workCover(w)}</span>` : '<span class="hole">?</span>'}<small>${slotLabel(x.value)}</small></${tag}>`;
-  };
-  const detail = s.slots ? `<div class="slots">${s.slots.map(slot).join('')}</div>`
-    : s.books?.length ? `<div class="slots">${s.books.map(b => `<a class="slot" href="#/libro/${b.w.id}" title="${esc(b.w.title)}${b.ok ? ' (leído)' : ' (pendiente)'}" aria-label="${esc(b.w.title)}${b.ok ? ' (leído)' : ' (pendiente)'}"><span class="mini${b.ok ? ' ok' : ''}">${workCover(b.w)}</span></a>`).join('')}</div>` : '';
-  const open = store.get('openGoals', []).includes(g.id);
-  return `<div class="panel goal"><div class="between"><b>${esc(g.name)}</b><span class="row" style="flex-wrap:nowrap">${detail ? `<button type="button" class="btn small" data-act="toggle-goal" data-id="${g.id}" aria-expanded="${open}" aria-label="${open ? 'Ocultar' : 'Ver'} portadas">${open ? '▴' : '▾'}</button>` : ''}${shareBtn('goal', g.id)}${btn('edit-goal', '✎', g.id, 'small')}${btn('del-goal', '🗑', g.id, 'small')}</span></div><div class="tiny muted">${fdate(start)} – ${fdate(end)}</div><div class="bar"><i style="width:${p}%"></i></div><div class="small muted">${s.done} de ${s.target} ${s.unit}${g.field ? ' · ' + esc(g.value) : ''}${complete ? ' · ¡Conseguido! 🎉' : end < today() ? ' · Plazo terminado' : ''}</div>${open ? detail : ''}</div>`;
-};
+const goalHTML = g => homeGoal(g, true);
 function pickSlot(id) {
   const [goalId, ...rest] = id.split('|'), key = rest.join('|'), g = DB.get(goalId), s = goalStatus(g), slot = s.slots.find(x => x.key === key);
   if (!slot) return;
@@ -93,13 +82,14 @@ function pickSlot(id) {
 }
 
 /* ---------- Inicio ---------- */
-const HOME = [['streak', 'Racha de lectura'], ['trio', 'Última, actual y próxima'], ['reading', 'Leyendo ahora (con progreso)'], ['quote', 'Cita del día'], ['goals', 'Retos'], ['favorites', 'Favoritos'], ['recent', 'Añadidos recientemente'], ['months', 'Lecturas por meses'], ['upcoming', 'Próximas novedades']];
+const HOME = [['streak', 'Racha de lectura'], ['trio', 'Última, actual y próxima'], ['pick', '¿Qué leo ahora?'], ['clubs', 'Clubs de lectura'], ['reading', 'Leyendo ahora (con progreso)'], ['quote', 'Cita del día'], ['goals', 'Retos'], ['favorites', 'Favoritos'], ['recent', 'Añadidos recientemente'], ['months', 'Lecturas por meses'], ['upcoming', 'Próximas novedades']];
 const homeShown = () => {
   const saved = store.get('home2', HOME.map(h => h[0]));
   // Quien ya había personalizado el inicio también ve la sección nueva (puede quitarla).
   if (!store.get('seenUpcoming', false)) { store.set('seenUpcoming', true); if (!saved.includes('upcoming')) { saved.push('upcoming'); store.set('home2', saved); } }
   if (!store.get('seenStreak', false)) { store.set('seenStreak', true); if (!saved.includes('streak')) { saved.push('streak'); store.set('home2', saved); } }
   if (!store.get('seenQuote', false)) { store.set('seenQuote', true); if (!saved.includes('quote')) { saved.push('quote'); store.set('home2', saved); } }
+  for (const [flag, key] of [['seenPick', 'pick'], ['seenClubs', 'clubs']]) if (!store.get(flag, false)) { store.set(flag, true); if (!saved.includes(key)) { saved.push(key); store.set('home2', saved); } }
   return saved;
 };
 /* Una cita distinta cada día, sin spoilers. */
@@ -148,25 +138,30 @@ function trio() {
   </div>`;
 }
 /* Reto en Inicio: anillo con el porcentaje y, al desplegar, las portadas. */
-function homeGoal(g) {
+/* full: en la pestaña Retos, con fechas y botones de editar. */
+function homeGoal(g, full = false) {
   const s = goalStatus(g), [start, end] = goalRange(g), pct = Math.min(100, Math.round(s.done / (s.target || 1) * 100));
-  const open = store.get('homeGoals', []).includes(g.id);
+  const open = store.get(full ? 'openGoals' : 'homeGoals', []).includes(g.id), toggle = full ? 'toggle-goal' : 'home-goal';
+  const complete = s.target && s.done >= s.target;
   const link = (w, ok, label = '') => `<a class="gc${ok ? '' : ' off'}" href="#/libro/${w.id}" title="${esc(w.title)}" aria-label="${esc(w.title)}${ok ? '' : ' (pendiente)'}">${workCover(w)}${label ? `<small>${slotLabel(label)}</small>` : ''}</a>`;
   let covers = '';
   if (open && s.slots) covers = s.slots.map(x => {
     const w = x.reading && DB.get(x.reading.workId);
-    if (w) return link(w, true, x.value);
+    if (w) return full ? `<button type="button" class="gc" data-act="slot" data-id="${esc(g.id + '|' + x.key)}" title="${esc(w.title)}" aria-label="${esc(x.value)}: ${esc(w.title)}. Cambiar">${workCover(w)}<small>${slotLabel(x.value)}</small></button>` : link(w, true, x.value);
     const tag = s.candidates(x).length ? 'button' : 'span';
     return `<${tag} class="gc"${tag === 'button' ? ` type="button" data-act="slot" data-id="${esc(g.id + '|' + x.key)}" aria-label="Elegir libro para ${esc(x.value)}"` : ''}><i>?</i><small>${slotLabel(x.value)}</small></${tag}>`;
   }).join('');
   else if (open) {
     // Primero lo leído; en los retos enormes, lo más reciente y el resto en «+N».
     let books = g.type_ === 'books' ? [...s.books].sort((a, b) => b.ok - a.ok) : g.metric === 'pages' ? [] : [...s.books].reverse();
-    const extra = books.length > 30 ? books.length - 29 : 0;
+    const extra = !full && books.length > 30 ? books.length - 29 : 0;
     if (extra) books = books.slice(0, 29);
     covers = books.map(b => link(b.w, b.ok !== false)).join('') + (extra ? `<button type="button" class="gc more" data-act="see-goal" data-id="${g.id}">+${extra}</button>` : '');
   }
-  return `<div class="gcard"><div class="gtop"><button type="button" class="gmain" data-act="see-goal" data-id="${g.id}" aria-label="Ver el reto ${esc(g.name)}"><svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30"/><circle class="arc" cx="36" cy="36" r="30" pathLength="100" stroke-dasharray="${pct} 100" transform="rotate(-90 36 36)"${pct ? '' : ' visibility="hidden"'}/><text x="36" y="42">${pct}%</text></svg><span><b>${esc(g.name)}</b><small>${thousands(s.done)} de ${thousands(s.target)} ${esc(s.unit)}${s.target && s.done >= s.target ? ' · 🎉' : ''}</small></span></button><span class="gbtns">${shareBtn('goal', g.id)}<button type="button" class="btn small round" data-act="home-goal" data-id="${g.id}" aria-expanded="${open}" aria-label="${open ? 'Contraer' : 'Desplegar'} el reto">${open ? '▴' : '▾'}</button></span></div>${covers ? `<div class="gcovers">${covers}</div>` : ''}</div>`;
+  const ring = `<svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30"/><circle class="arc" cx="36" cy="36" r="30" pathLength="100" stroke-dasharray="${pct} 100" transform="rotate(-90 36 36)"${pct ? '' : ' visibility="hidden"'}/><text x="36" y="42">${pct}%</text></svg>`;
+  const meta = `${thousands(s.done)} de ${thousands(s.target)} ${esc(s.unit)}${full && g.field ? ' · ' + esc(g.value) : ''}${complete ? ' · 🎉' : full && end < today() ? ' · Plazo terminado' : ''}`;
+  const chevron = `<button type="button" class="btn small round" data-act="${toggle}" data-id="${g.id}" aria-expanded="${open}" aria-label="${open ? 'Contraer' : 'Desplegar'} el reto">${open ? '▴' : '▾'}</button>`;
+  return `<div class="gcard${full ? ' full' : ''}"><div class="gtop"><button type="button" class="gmain" data-act="${full ? toggle : 'see-goal'}" data-id="${g.id}" aria-label="${full ? (open ? 'Contraer' : 'Desplegar') : 'Ver'} el reto ${esc(g.name)}">${ring}<span><b>${esc(g.name)}</b><small>${meta}</small>${full ? `<small class="gdates">${fdate(start)} – ${fdate(end)}</small>` : ''}</span></button><span class="gbtns">${full ? '' : shareBtn('goal', g.id)}${chevron}</span></div>${covers ? `<div class="gcovers">${covers}</div>` : ''}${full ? `<div class="gtools">${shareBtn('goal', g.id)}${btn('edit-goal', '✎', g.id, 'small round')}${btn('del-goal', '🗑', g.id, 'small round')}</div>` : ''}</div>`;
 }
 /* Libros leídos, un mes por fila. Al tocar un mes, sus portadas crecen. */
 const openMonths = new Set();
@@ -188,15 +183,17 @@ V.inicio = () => {
   const sections = {
     streak: streakBlock,
     trio,
+    pick: pickBlock,
+    clubs: clubsBlock,
     quote: quoteBlock,
     reading: () => active.length ? `<div class="section between"><h3>Leyendo ahora</h3>${shareBtn('reading', '')}</div><div class="cards${active.length > 1 ? ' reading-row' : ''}">${active.map(r => { const w = DB.get(r.workId), e = DB.get(r.editionId) || r.snapshot; return `<div class="item" style="margin:0"><a href="#/libro/${w.id}" style="width:70px;flex:none;text-decoration:none">${coverOfReading(r)}</a><div class="body"><h4>${esc(w.title)}</h4><div class="small muted">${esc(e?.language || '')} ${esc(e?.publisher || '')}</div><div class="bar"><i style="width:${percent(r)}%"></i></div><div class="small muted">${progressText(r)}</div><div class="row" style="margin-top:8px">${btn('session', '＋ Sesión', w.id, 'small')}${btn('timer', '⏱ Cronómetro', w.id, 'small')}</div></div></div>`; }).join('')}</div>` : '',
-    goals: () => { const goals = DB.all('goal').filter(g => goalRange(g)[1] >= today()).sort((a, b) => goalRange(a)[1].localeCompare(goalRange(b)[1])); return `<div class="section between"><h3>Mis retos</h3>${btn('new-goal', '＋ Reto', '', 'small')}</div>` + (goals.length ? `<div class="cols goals">${goals.map(homeGoal).join('')}</div>` : empty('Sin retos activos', 'Ponte una meta, sin presión.')); },
+    goals: () => { const goals = DB.all('goal').filter(g => goalRange(g)[1] >= today()).sort((a, b) => goalRange(a)[1].localeCompare(goalRange(b)[1])); return `<div class="section between"><h3>Mis retos</h3>${btn('new-goal', '＋ Reto', '', 'small')}</div>` + (goals.length ? `<div class="cols goals">${goals.map(g => homeGoal(g)).join('')}</div>` : empty('Sin retos activos', 'Ponte una meta, sin presión.')); },
     upcoming: upcomingBlock,
     favorites: () => { const l = works.filter(w => w.favorite).slice(-6).reverse(); return l.length ? `<div class="section"><h3>Favoritos ♥</h3></div>${grid(l)}` : ''; },
     recent: () => `<div class="section"><h3>Añadidos recientemente</h3></div><div class="recent">${grid(works.slice(-30).reverse())}</div>`,
     months: monthsBlock
   };
-  return HOME.filter(h => show.includes(h[0])).map(h => sections[h[0]]()).join('');
+  return driveBanner() + HOME.filter(h => show.includes(h[0])).map(h => sections[h[0]]()).join('');
 };
 
 /* ---------- Biblioteca ---------- */
@@ -647,14 +644,14 @@ function spaceHTML() {
   return `<p class="small">Tu biblioteca ocupa <b>${(bytes / 1048576).toFixed(1).replace('.', ',')} MB</b> (${photos} fotos o portadas subidas).</p><div class="bar"><i style="width:${Math.min(100, bytes / 5242880)}%"></i></div><p class="tiny muted">La barra compara con los 500 MB de la base de datos gratuita de Supabase.</p>${oldImages().length ? `<p class="small muted">Puedes liberar espacio pasando a WebP las portadas y fotos que ya tienes. Guarda antes una copia de seguridad.</p><div class="row">${btn('webp', 'Liberar espacio')}</div>` : ''}`;
 }
 const profile = () => DB.get('pref-profile') || { id: 'pref-profile', type: 'pref', ids: [] };
-const profileTabs = on => `<nav class="libtabs profiletabs">${[['', 'Mi perfil'], ['ajustes', 'Ajustes']].map(([p, t]) => `<a href="#/perfil${p ? '/' + p : ''}" data-replace class="${p === on ? 'on' : ''}"${p === on ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+const profileTabs = on => `<nav class="libtabs profiletabs">${[['', 'Mi perfil'], ['clubs', 'Clubs'], ['ajustes', 'Ajustes']].map(([p, t]) => `<a href="#/perfil${p ? '/' + p : ''}" data-replace class="${p === on ? 'on' : ''}"${p === on ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
 let spentShown = false;
 const wishWorks = () => DB.all('work').filter(isWish).sort((a, b) => a.title.localeCompare(b.title, 'es'));
 const quoteNotes = () => DB.all('note').filter(n => n.kind === 'Cita' && n.text && DB.get(n.workId)).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created);
 function spent(year) {
   return DB.all('copy').filter(c => DB.get(c.workId) && (c.bought || '').startsWith(year) && !['Colaboración', 'Prestado', 'Devuelto', 'Lista de deseos'].includes(c.state)).reduce((a, c) => a + num(c.price), 0);
 }
-V.perfil = tab => tab === 'ajustes' ? settingsView() : profileView();
+V.perfil = tab => tab === 'ajustes' ? settingsView() : tab === 'clubs' ? clubsView() : profileView();
 function profileView() {
   const p = profile(), year = today().slice(0, 4), works = DB.all('work');
   const read = works.filter(w => readingsOf(w).some(r => r.status === 'Leído'));
@@ -664,15 +661,16 @@ function profileView() {
     const w = p.ids?.[i] && DB.get(p.ids[i]);
     return `<button type="button" class="fcard f${i}" data-act="fav-slot" data-id="${i}" aria-label="${w ? esc(w.title) + ': cambiar favorito' : 'Elegir libro favorito'}">${w ? workCover(w) : '<span class="fempty">＋</span>'}</button>`;
   }).join('');
-  const pendingCollabs = collabCopies().filter(c => collabState(c) !== 'Completada').length;
+  const since = monthBefore(monthBefore(today()));
+  const recentCollabs = collabCopies().filter(c => c.bought >= since && c.bought <= today()).length;
   const row = (href, icon, title, note) => `<a class="prow" href="${href}"><i>${icon}</i><span>${title}</span><b>${note}</b><em>›</em></a>`;
   const total = spent(year);
   return `${profileTabs('')}<div class="phead"><div class="fan">${fan}</div><label class="pphoto" title="Cambiar mi foto">${p.photo ? `<img src="${esc(safeSrc(p.photo))}" alt="Mi foto">` : '<span>＋<small>foto</small></span>'}<input type="file" accept="image/*" data-profilephoto hidden aria-label="Subir mi foto"></label></div>
   <div class="pfigures"><div><strong>${read.length}</strong><small>${read.length === 1 ? 'libro leído' : 'libros leídos'}</small></div><div><strong class="word">${esc(genre)}</strong><small>género favorito</small></div><div><strong>${best}</strong><small>mejor racha (${best === 1 ? 'día' : 'días'})</small></div></div>
-  ${vidaCard(year)}
+  ${vidaCard()}
   <div class="plist">
     ${row('#/deseos', '♡', 'Lista de deseos', wishWorks().length)}
-    ${row('#/colaboraciones', '🤝', 'Colaboraciones pendientes', pendingCollabs)}
+    ${row('#/colaboraciones', '🤝', 'Colaboraciones recientes', recentCollabs)}
     ${row('#/citas', '❝', 'Mis citas', quoteNotes().length)}
     <button type="button" class="prow" data-act="spent" aria-expanded="${spentShown}"><i>€</i><span>Gasto en libros este año</span><b>${spentShown ? total.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' }) : '••••'}</b><em>${spentShown ? '▴' : '▾'}</em></button>
     ${spentShown ? '<p class="tiny muted">Suma el precio de los ejemplares con fecha de adquisición de este año.</p>' : ''}
@@ -685,7 +683,8 @@ function settingsView() {
   <div class="stack section">
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
-  <p class="tiny muted">Mi biblioteca · versión 11.12</p>
+  ${drivePanel()}
+  <p class="tiny muted">Mi biblioteca · versión 11.13</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Mi pantalla de inicio</h3><div class="stack">${HOME.map(([k, t]) => `<label class="row"><input type="checkbox" data-home="${k}"${show.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</div></div>
   <div class="panel"><h3>Nombres y etiquetas</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${[...Object.entries(TAXO), ...Object.entries(EDTAXO)].map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
@@ -740,28 +739,29 @@ function vida(y) {
   }
   return { pref, months, node, duels, winner: DB.get(node.z.id) ? node.z.id : null, total: done.length, waiting: months.filter(m => m.wait).length, next: duels.find(d => d.open && !d.id) };
 }
-function vidaCard(y) {
-  const v = vida(y), w = v.winner && DB.get(v.winner);
+const yearStepper = (act, y) => `<span class="ystep">${btn(act, '‹', '-1', 'small round')}<b>${y}</b><button type="button" class="btn small round" data-act="${act}" data-id="1"${+y >= +today().slice(0, 4) ? ' disabled' : ''} aria-label="Año siguiente">›</button></span>`;
+let cardYear = '';
+function vidaCard() {
+  const y = cardYear || today().slice(0, 4), v = vida(y), w = v.winner && DB.get(v.winner);
   const emotions = (w?.emotions || []).map(x => x.split(' ')[0]).join(' ');
-  return `<div class="vidacard"><div class="eyebrow">Vida lectora</div>${w ? `<a href="#/libro/${w.id}" class="vcover">${workCover(w)}</a><div class="vtext"><h3>Libro del año <small>(hasta el momento)</small></h3><b>${esc(w.title)}</b><div class="small muted">${esc(authorsText(w))}</div><div>${stars(w.rating)} <span>${emotions}</span></div>` : `<div class="vcover"><div class="cover blank">♛</div></div><div class="vtext"><h3>Libro del año</h3><div class="small muted">${v.total ? 'Elige el mejor de cada mes y enfréntalos en duelos.' : 'Cuando termines libros este año, podrás elegir tu favorito.'}</div>`}<a class="btn small primary" href="#/vida/${y}">${w ? 'Ver los duelos' : 'Empezar'}</a></div></div>`;
+  return `<div class="vidacard"><div class="vhead"><h3 class="display">Vida lectora</h3>${yearStepper('card-year', y)}</div><div class="vbody">${w ? `<a href="#/libro/${w.id}" class="vcover">${workCover(w)}</a><div class="vtext"><div class="kicker">Libro del año</div><b>${esc(w.title)}</b><i>${esc(authorsText(w))}</i><div>${stars(w.rating)} <span>${emotions}</span></div></div>` : `<div class="vcover"><div class="cover blank">♛</div></div><div class="vtext"><div class="kicker">Libro del año</div><i>${v.total ? 'Elige el mejor de cada mes y enfréntalos en duelos.' : 'No hay libros terminados en ' + y + '.'}</i></div>`}</div>${v.total ? `<a class="vlink" href="#/vida/${y}">${w ? 'ver los duelos' : 'empezar los duelos'}</a>` : ''}</div>`;
 }
 let vidaYear = '';
 V.vida = year => {
   const now = today().slice(0, 4), y = /^\d{4}$/.test(year || '') ? year : now; vidaYear = y;
-  const years = uniq([now, y, ...finished().filter(r => r.finish).map(r => r.finish.slice(0, 4))]).sort().reverse();
   const v = vida(y), w = v.winner && DB.get(v.winner);
   const month = (m, i) => {
     const b = m.id && DB.get(m.id);
     return `<button type="button" class="vmonth${m.wait ? ' wait' : ''}" data-act="vida-month" data-id="${i}"${m.books.length ? '' : ' disabled'} aria-label="${FULL_MONTHS[i]}: ${b ? esc(b.title) : m.wait ? 'elige el mejor' : 'sin lecturas'}">${b ? workCover(b) : `<span class="vhole">${m.wait ? '?' : '–'}</span>`}<small>${MONTH_NAMES[i]}${m.books.length > 1 ? ' · ' + m.books.length : ''}</small></button>`;
   };
   const side = (id, win) => { const b = id && DB.get(id); return `<span class="vside${win === id && id ? ' win' : win ? ' lose' : ''}">${b ? workCover(b) : '<span class="vhole">?</span>'}<small>${b ? esc(b.title) : 'Por decidir'}</small></span>`; };
-  const rounds = ROUNDS.map(([name]) => {
+  const rounds = ROUNDS.map(([name], n) => {
     const list = v.duels.filter(d => d.round === name && (d.open || (d.wait && (d.a || d.b))));
-    return list.length ? `<h4 class="ihead">${name}</h4><div class="vduels">${list.map(d => `<button type="button" class="vduel" data-act="vida-duel" data-id="${d.key}"${d.open ? '' : ' disabled'}>${side(d.a, d.id)}<em>vs</em>${side(d.b, d.id)}</button>`).join('')}</div>` : '';
+    return list.length ? `<h4 class="ihead">${name}</h4><div class="vduels${n ? ' later' : ''}">${list.map(d => `<button type="button" class="vduel" data-act="vida-duel" data-id="${d.key}"${d.open ? '' : ' disabled'}>${side(d.a, d.id)}<em>vs</em>${side(d.b, d.id)}</button>`).join('')}</div>` : '';
   }).join('');
   const status = v.waiting ? `Te falta elegir el mejor de ${v.waiting} ${v.waiting === 1 ? 'mes' : 'meses'}.` : v.next ? 'Quedan duelos por decidir.' : '';
-  return `<a class="small" href="#/perfil">← Perfil</a><div class="between section"><h2>Vida lectora</h2>${years.length > 1 ? `<select data-vidayear class="minifilter" aria-label="Año">${years.map(x => `<option${x === y ? ' selected' : ''}>${x}</option>`).join('')}</select>` : `<b class="muted">${y}</b>`}</div>
-  ${w ? `<div class="vchamp"><div class="eyebrow">♛ Libro del año${y === now ? ' (hasta el momento)' : ''}</div><a href="#/libro/${w.id}">${workCover(w)}</a><b>${esc(w.title)}</b><div class="small muted">${esc(authorsText(w))}</div><div>${stars(w.rating)}</div>${shareBtn('vida', y, ' Compartir el cuadro')}</div>` : ''}
+  return `<a class="small" href="#/perfil">← Perfil</a><div class="between section"><h2 class="display">Vida lectora</h2>${yearStepper('vida-year', y)}</div>
+  ${w ? `<div class="vchamp"><a href="#/libro/${w.id}">${workCover(w)}</a><div class="ctext"><div class="kicker">♛ Libro del año</div><b>${esc(w.title)}</b><i>${esc(authorsText(w))}</i><div>${stars(w.rating)}</div>${shareBtn('vida', y, ' Compartir el cuadro')}</div></div>` : ''}
   ${v.total ? `<h4 class="ihead">El mejor de cada mes</h4><p class="small muted">Toca un mes para elegir. ${status}</p><div class="vmonths">${v.months.map(month).join('')}</div>
   ${v.next ? `<div class="actions center">${btn('vida-duel', '⚔ Jugar el siguiente duelo', v.next.key, 'primary')}</div>` : ''}${rounds}` : `<p class="muted small">Todavía no hay libros terminados en ${y}.</p>`}`;
 };

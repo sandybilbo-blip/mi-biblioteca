@@ -372,7 +372,7 @@ function linkSagaTotal(m) {
 function deleteWork(w) {
   confirmDo(`¿Eliminar «${w.title}»?\n\nSe borrarán también sus ediciones, ejemplares, lecturas, sesiones y notas.`, () => {
     const ids = [w.id];
-    for (const t of ['edition', 'copy', 'reading', 'session', 'note']) ids.push(...DB.where(t, 'workId', w.id).map(r => r.id));
+    for (const t of ['edition', 'copy', 'reading', 'session', 'note', 'clubbook']) ids.push(...DB.where(t, 'workId', w.id).map(r => r.id));
     DB.remove(...ids); location.hash = '#/biblioteca';
   });
 }

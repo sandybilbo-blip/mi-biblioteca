@@ -1,4 +1,4 @@
-:root{--ink:#30283b;--muted:#776d84;--purple:#8062a4;--purple-d:#654b82;--pale:#f3edf9;--rose:#f8e8f0;--blue:#e8eefb;--bg:#fbf8fc;--card:#fff;--line:#ebe4f0;--gold:#a9782f;--shadow:0 10px 30px #49365b10;--serif:Georgia,'Times New Roman',serif;--cover:150px}
+:root{--ink:#30283b;--muted:#776d84;--purple:#8062a4;--purple-d:#654b82;--pale:#f3edf9;--rose:#f8e8f0;--blue:#e8eefb;--bg:#fbf8fc;--card:#fff;--line:#ebe4f0;--gold:#a9782f;--shadow:0 10px 30px #49365b10;--serif:'Cormorant',Georgia,'Times New Roman',serif;--cover:150px}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,'Segoe UI',sans-serif}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -603,7 +603,59 @@ button.gc{cursor:pointer}
 .vside.win .cover{outline:3px solid #8a63b8;outline-offset:2px}.vside.lose{opacity:.45}
 .duel{display:flex;gap:12px;justify-content:center;align-items:flex-start}.duel .coverpick{width:130px;flex:0 1 130px}
 .duel .coverpick .cover{width:100%}
-.phead{overflow-x:clip}
-@media(max-width:420px){.fcard,.fcard .cover{width:68px;height:102px}.fan{height:160px}.fcard{margin:0 -6px}}
 .vside .cover{font-size:8px;padding:3px;overflow:hidden}
-.mrow.open .mcovers a{width:calc((100% - 20px)/3);max-width:96px}.mrow.open .mcovers .cover{width:100%;height:auto;aspect-ratio:2/3}
+
+/* ---------- v11.13 ---------- */
+@font-face{font-family:'Cormorant';font-style:normal;font-weight:400 500;font-display:swap;size-adjust:112%;src:url(cormorant.woff2) format('woff2')}
+@font-face{font-family:'Cormorant';font-style:normal;font-weight:600 700;font-display:swap;size-adjust:112%;src:url(cormorant-600.woff2) format('woff2')}
+@font-face{font-family:'Cormorant';font-style:italic;font-weight:400 600;font-display:swap;size-adjust:112%;src:url(cormorant-italic.woff2) format('woff2')}
+.display,.pickcard h3{font-family:var(--serif);font-style:italic;color:var(--purple-d)}
+/* Abanico grande */
+.phead{max-width:none;margin:0 calc(50% - 50vw);padding-bottom:50px;overflow-x:clip;--fw:min(24vw,142px)}
+.fan{height:calc(var(--fw)*1.5 + 52px);align-items:flex-start}
+.fcard,.fcard .cover{width:var(--fw);height:calc(var(--fw)*1.5)}.fcard{margin:0 calc(var(--fw)*-.12)}
+.pphoto{width:112px;height:112px}
+/* Libros por mes al ampliar */
+.mrow.open .mcovers{gap:8px}.mrow.open .mcovers a{width:70px}.mrow.open .mcovers .cover{width:70px;height:105px;font-size:9px;padding:4px;border-radius:6px}
+@media(max-width:600px){.mrow .mcovers{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.mrow .mcovers::-webkit-scrollbar{display:none}}
+/* Vida lectora */
+.vidacard{display:block;padding:16px 18px}
+.vhead{display:flex;justify-content:space-between;align-items:center;gap:8px}.vhead h3{margin:0;font-size:25px}
+.ystep{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--purple-d)}.ystep .btn:disabled{opacity:.35;cursor:default}
+.vbody{display:flex;gap:16px;align-items:center;margin-top:12px}.vidacard .vcover,.vidacard .vcover .cover{width:92px}
+.vtext{min-width:0}.vtext b,.ctext b{display:block;font:600 22px/1.15 var(--serif);margin:4px 0;overflow-wrap:anywhere}
+.vtext i,.ctext i{display:block;font:italic 500 16px var(--serif);color:var(--muted)}
+.kicker{font-size:10px;letter-spacing:2.5px;text-transform:uppercase;color:#8a63b8}
+.vlink{display:block;text-align:right;margin-top:8px;font-size:12px;color:#8a7aa6;text-underline-offset:3px}
+.vchamp .ctext .kicker{margin-top:4px}
+@media(min-width:700px){
+.vchamp{display:flex;gap:30px;align-items:center;text-align:left;max-width:620px;margin:0 auto;padding:22px 30px}
+.vchamp a,.vchamp a .cover{width:170px;flex:none;margin:0}.vchamp .ctext{min-width:0}.vchamp .ctext b{font-size:30px}
+.vmonths{grid-template-columns:repeat(12,minmax(0,1fr));max-width:none}
+.vduels{grid-template-columns:repeat(3,minmax(0,1fr))}
+.vduels.later{display:flex;flex-wrap:wrap;justify-content:center}.vduels.later .vduel{width:calc((100% - 18px)/3)}
+}
+/* Retos */
+.gdates{display:block;font-size:11px!important}
+.gtools{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
+/* ¿Qué leo ahora? */
+.pickcard{border-radius:20px;padding:15px 16px;background:linear-gradient(135deg,#efe6fc,#fbe7f1)}.pickcard h3{margin:0;font-size:24px}
+.pfilters{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0 12px}
+.pchip{border:0;border-radius:999px;background:#ffffffc9;color:var(--purple-d);font-family:inherit;font-size:12px;padding:6px 12px;width:auto;max-width:170px;cursor:pointer}.pchip.on{background:var(--purple);color:#fff}
+.pbody{display:flex;gap:14px;align-items:center}.pbody .pcover,.pbody .pcover .cover{width:84px;flex:none;text-decoration:none;font-size:10px}.pbody h4{font-size:20px;margin:0 0 3px;overflow-wrap:anywhere}
+.pbtns{margin-top:12px;flex-wrap:wrap}
+/* Clubs */
+.chead{flex-wrap:wrap;gap:8px}.chead h2{margin:0}.chead .myear b{min-width:118px;text-align:center}
+.clist{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:9px;margin:6px 0}
+.crow{display:flex;gap:11px;align-items:center;background:#fff;border:1px solid #eee8f5;border-radius:16px;padding:9px 11px;min-width:0}
+.ccover,.ccover .cover{width:44px;flex:none;border-radius:6px;font-size:0;padding:0;text-decoration:none}
+.cinfo{flex:1;min-width:0;display:flex;align-items:center;gap:8px;border:0;background:none;padding:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer}
+.cinfo>span:first-child{flex:1;min-width:0}.cinfo b{display:block;font:600 17px/1.2 var(--serif);overflow-wrap:anywhere}.cinfo small{display:block;font-size:11px;color:var(--muted)}
+.cpill{font-size:11px;border-radius:99px;padding:4px 9px;white-space:nowrap;background:#f3edf9;color:#654b82}
+.cpill.ok{background:#e2f3ea;color:#23775a}.cpill.now{background:#e8eefb;color:#3c5f9e}.cpill.late{background:#fdf0d8;color:#8a6116}.cpill.bad{background:#fbe6ea;color:#a8455a}.cpill.skip{background:#eeecf1;color:#6f687c}
+.clubfold summary{display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer}.clubfold summary h3{margin:0}.clubfold{margin-bottom:9px}
+.clubform .newbook summary{cursor:pointer;font-size:13px;color:var(--purple-d)}.clubform .clubpicks{max-height:220px;overflow:auto}.clubform .clubpicks:empty{display:none}
+/* Aviso de copia */
+.drivebanner{display:flex;flex-wrap:wrap;align-items:center;gap:9px;border-radius:16px;background:#e8eefb;padding:10px 13px;margin-bottom:12px}.drivebanner p{flex:1;min-width:140px;margin:0;font-size:13px}
+.drivecfg{margin-top:9px}.drivecfg summary{cursor:pointer;color:var(--purple-d)}.drivecfg input{width:100%;margin-top:6px}
+*{font-variant-numeric:lining-nums!important}
