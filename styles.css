@@ -902,4 +902,12 @@ button.tile{text-align:left;font:inherit;color:inherit;cursor:pointer}
 .arow>i{width:42px;height:42px;flex:none;border-radius:50%;color:#fff;font:600 18px var(--serif);display:flex;align-items:center;justify-content:center}
 .arow>span:nth-child(2){flex:1;min-width:0;display:flex;flex-direction:column}.arow b{font-family:var(--serif);font-size:17px}.arow small{color:var(--muted)}
 .astack{display:flex;flex:none}.astack .cover{width:30px;height:45px;border-radius:4px;border:2px solid #fff;font-size:0;padding:0;margin-left:-9px}.astack .cover img+*{font-size:0}
+
+/* v11.22 */
+.cover.square{aspect-ratio:1/1!important;height:auto!important}
+.book .cover.square,.shelf .cover.square,.mcovers .cover.square,.favrow .cover.square,.sbook .cover.square,.coverpick .cover.square,.ccard .cover.square,.colcovers .cover.square,.ccover .cover.square{margin-top:50%}
+.hmbox{display:flex;align-items:center;gap:8px}.hmbox input{width:0;flex:1;min-width:0;text-align:center}.hmbox b{font-size:20px;color:#5e4474}.hmbox[hidden]{display:none}
+.hideresults{display:block;margin:8px 0 4px auto}
+.clist.home .ccover,.clist.home .ccover .cover{width:52px}.clist.home .ccover .cover{height:78px}
+@media(min-width:700px){.clist.home .ccover,.clist.home .ccover .cover{width:66px}.clist.home .ccover .cover{height:99px}}
 *{font-variant-numeric:lining-nums!important}

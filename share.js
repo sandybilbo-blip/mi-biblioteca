@@ -75,6 +75,8 @@ const Art = (() => {
   /* book = { w, src, hidden }. Censurado: portada lisa con una flor. */
   function cover(c, book, x, y, w, h, { r = Math.max(2, w / 14), alpha = 1 } = {}) {
     const title = book.w?.title || '';
+    // Portada cuadrada (audiolibro): entera y apoyada abajo en su hueco.
+    if (!book.hidden && book.img && Math.abs(book.img.width / book.img.height - 1) < .08 && h > w) { y += h - w; h = w; }
     const tone = TONES[[...title].reduce((a, ch) => a + ch.charCodeAt(0), 0) % TONES.length];
     c.save(); c.globalAlpha = alpha;
     box(c, x, y, w, h, r, gradient(c, x, y, w, h, book.hidden ? ['#c9b8e8', '#e6dafa'] : tone), Math.min(4, w / 24 + .6));
@@ -249,7 +251,7 @@ const Kinds = {
         const text = s.comment.trim(), cw = !text ? 128 : text.length > 280 ? 84 : 100, rating = ratingOf(w, r);
         const book = s.book(w, r), huellas = (w.emotions || []).map(emoji).join(' ');
         const when = [r.start && r.finish && r.start !== r.finish ? shortDate(r.start) + ' – ' + shortDate(r.finish) : r.finish && shortDate(r.finish),
-          e.format === 'Audiolibro' ? num(e.minutes) && hm(num(e.minutes)) : num(e.pages) && num(e.pages) + ' páginas'].filter(Boolean).join(' · ');
+          e.format === 'Audiolibro' ? num(e.minutes) && hhmm(e.minutes) + ' h' : num(e.pages) && num(e.pages) + ' páginas'].filter(Boolean).join(' · ');
         Art.stack(c, [
           Art.eyebrow(c, '¡TERMINADO!'), Art.gap(12),
           { h: cw * 1.5, draw: y => Art.cover(c, book, (Art.W - cw) / 2, y, cw, cw * 1.5) }, Art.gap(10),

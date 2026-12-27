@@ -75,7 +75,7 @@ const editionFields = () => [
   ['format', 'Formato', 'select', { options: FORMATS }],
   ['language', 'Idioma', 'picker', { single: true, suggest: allOf('edition', 'language') }],
   ['publisher', 'Editorial', 'picker', { single: true, suggest: allOf('edition', 'publisher') }],
-  ['published', 'Fecha de publicación', 'date'], ['year', 'Año (si no sabes el día)', 'number'], ['pages', 'Páginas', 'number'], ['minutes', 'Duración en minutos (audiolibro)', 'number'],
+  ['published', 'Fecha de publicación', 'date'], ['year', 'Año (si no sabes el día)', 'number'], ['pages', 'Páginas', 'number'], ['minutes', 'Duración (horas : minutos)', 'number'],
   ['isbn', 'ISBN'], ['binding', 'Encuadernación', 'text', { suggest: ['Tapa dura', 'Tapa blanda', 'Bolsillo'] }],
   ['translator', 'Traducción'], ['illustrator', 'Ilustración'], ['narrator', 'Narración (audiolibro)'],
   ['cover', 'Dirección (URL) de la portada', 'text', { full: true }]
@@ -350,6 +350,11 @@ function addBook(preset = {}) {
         };
         $('#results', m).append(b);
       };
+      if (res.length) {
+        const hide = document.createElement('button'); hide.type = 'button'; hide.className = 'linkbtn hideresults'; hide.textContent = '✕ Ocultar resultados';
+        hide.onclick = () => { $('#results', m).innerHTML = ''; $('#status', m).textContent = ''; };
+        $('#results', m).append(hide);
+      }
       (best.length ? best : rest).forEach(add);
       if (best.length && rest.length) {
         const more = document.createElement('button'); more.type = 'button'; more.className = 'btn small more';
@@ -556,7 +561,7 @@ function editReading(w, r) {
   const fields = [
     ['editionId', 'Edición utilizada', 'select', { full: true, options: editionOptions(w) }],
     ['status', 'Estado', 'select', { options: STATUS.slice(1) }],
-    ['unit', 'Medir el progreso en', 'select', { options: [['pages', 'Páginas'], ['percent', 'Porcentaje'], ['minutes', 'Minutos escuchados']] }],
+    ['unit', 'Medir el progreso en', 'select', { options: [['pages', 'Páginas'], ['percent', 'Porcentaje'], ['minutes', 'Tiempo escuchado']] }],
     ['current', 'Voy por (página, % o minuto)', 'number'],
     ['start', 'Fecha de inicio', 'date'], ['sameDay', 'Terminado el mismo día', 'checkbox'], ['finish', 'Fecha de fin', 'date'],
     ['rating', 'Valoración de esta lectura (opcional)', 'rate'], ['review', 'Impresiones de esta lectura', 'textarea']
@@ -590,6 +595,9 @@ function editReading(w, r) {
     wrap('review').before(add);
     add.onclick = () => { open = true; fit(); review.focus(); };
   }
+  const unit = m.querySelector('[name=unit]'), current = m.querySelector('[name=current]');
+  const inHours = () => hmField(current, unit.value === 'minutes', 'Voy por (horas : minutos)');
+  unit.addEventListener('change', inHours); inHours();
   const fit = () => {
     const busy = inProgress(status.value);
     wrap('finish').hidden = wrap('sameDay').hidden = noEnd(status.value);
@@ -598,7 +606,7 @@ function editReading(w, r) {
     if (add) add.hidden = busy || open;
   };
   status.addEventListener('change', fit); fit();
-  if (!r) m.querySelector('[name=editionId]').onchange = e => m.querySelector('[name=unit]').value = unitFor(DB.get(e.target.value));
+  if (!r) m.querySelector('[name=editionId]').onchange = e => { unit.value = unitFor(DB.get(e.target.value)); inHours(); };
 }
 /* Si empieza y termina el mismo día, apunta sola la sesión con todo el libro. */
 /* Lectura con fecha de inicio y página, pero sin sesiones: se anota sola la del primer día. */
@@ -688,7 +696,7 @@ function celebrate(readingId, { tomes = null, then = null } = {}) {
   const stars = () => mode === 'vols' ? listed.map(n => `<div class="donetome" data-tome="${n}"><b>#${n}</b>${rateHTML('done', DB.get(w.id).volRatings?.[n])}</div>`).join('') : rateHTML('done', r.rating || (partial ? w.rating : ''));
   const e = DB.get(r.editionId) || r.snapshot || {};
   const days = r.start && r.finish ? Math.round((Date.parse(r.finish) - Date.parse(r.start)) / 864e5) + 1 : 0;
-  const size = e.format === 'Audiolibro' ? (num(e.minutes) ? hm(num(e.minutes)) : '') : num(e.pages) ? num(e.pages) + ' páginas' : '';
+  const size = e.format === 'Audiolibro' ? (num(e.minutes) ? hhmm(e.minutes) + ' h' : '') : num(e.pages) ? num(e.pages) + ' páginas' : '';
   const facts = [days > 0 && days + (days === 1 ? ' día' : ' días'), size].filter(Boolean).join(' · ');
   const felt = new Set(w.emotions || []);
   const names = () => [...felt].map(x => x.slice(x.indexOf(' ') + 1)).join(' · ');
@@ -749,7 +757,7 @@ function addSession(w, preset = {}) {
   const fields = [
     ['readingId', 'Lectura', 'select', { full: true, options: [...all.map(r => [r.id, label(r)]), ['', 'Empezar una lectura nueva']] }],
     ['editionId', 'Edición (solo para una lectura nueva)', 'select', { full: true, options: editionOptions(w) }],
-    ['date', 'Día', 'date', { required: true }], ['minutes', 'Minutos leídos', 'number'],
+    ['date', 'Día', 'date', { required: true }], ['minutes', 'Tiempo escuchado (horas : minutos)', 'number'],
     ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas (si no, se calculan)', 'number'],
     ['note', 'Nota de la sesión', 'textarea']
   ];
@@ -792,7 +800,12 @@ function addSession(w, preset = {}) {
     const r = DB.get(select.value);
     return isAudio(r ? DB.get(r.editionId) || r.snapshot : DB.get(editionSelect.value) || eds[0]);
   };
-  const fit = () => { sync(); m.querySelector('[name=minutes]').closest('label').hidden = !audio(); };
+  const unitNow = () => DB.get(select.value)?.unit || unitFor(DB.get(editionSelect.value) || eds[0]);
+  const fit = () => {
+    sync(); m.querySelector('[name=minutes]').closest('label').hidden = !audio();
+    hmField(m.querySelector('[name=minutes]'));
+    hmField(m.querySelector('[name=to]'), unitNow() === 'minutes', 'He llegado hasta (horas : minutos)');
+  };
   editionSelect.onchange = fit;
   const vols = volumesOf(w), tomeBox = vols.length && tomeField(vols);
   const tomes = () => { const r = DB.get(select.value); tomeBox.fill(r?.vols); tomeBox.hidden = r?.status === 'Leído'; };
@@ -830,7 +843,7 @@ function saveTomes(readingId, marked, date) {
 function editSession(s) {
   const reading = DB.get(s.readingId), audio = isAudio(DB.get(reading?.editionId) || reading?.snapshot);
   const m = formModal('Editar sesión', [
-    ['date', 'Día', 'date', { required: true }], ['minutes', 'Minutos leídos', 'number'],
+    ['date', 'Día', 'date', { required: true }], ['minutes', 'Tiempo escuchado (horas : minutos)', 'number'],
     ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas', 'number'], ['note', 'Nota de la sesión', 'textarea']
   ], s, v => {
     const next = { ...s, auto: false, date: v.date, minutes: num(v.minutes), note: v.note, pages: num(v.pages) };
@@ -848,6 +861,8 @@ function editSession(s) {
   const vols = reading && reading.status !== 'Leído' ? volumesOf(DB.get(s.workId)) : [], tomeBox = vols.length && tomeField(vols);
   if (tomeBox) { tomeBox.fill(reading.vols); m.querySelector('[name=note]').closest('label').before(tomeBox); }
   if (!audio) m.querySelector('[name=minutes]').closest('label').hidden = true;
+  hmField(m.querySelector('[name=minutes]'));
+  hmField(m.querySelector('[name=to]'), reading?.unit === 'minutes', 'He llegado hasta (horas : minutos)');
   optionalNote(m);
 }
 function deleteSession(id) {

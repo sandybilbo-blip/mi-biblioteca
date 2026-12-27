@@ -64,6 +64,8 @@ const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1)
 const fdate = s => s ? new Date(s + 'T12:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 const clock = secs => [secs / 3600, secs / 60 % 60, secs % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
 const hm = min => min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.round(min)} min`;
+/* Audiolibros: horas y minutos, «11:45». */
+const hhmm = min => `${String(Math.floor(Math.round(num(min)) / 60)).padStart(2, '0')}:${String(Math.round(num(min)) % 60).padStart(2, '0')}`;
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('mb.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('mb.' + k, JSON.stringify(v)); } catch { } } };
 const safeSrc = u => /^(https?:\/\/|data:image\/)/i.test(u || '') ? u : '';
 
@@ -140,7 +142,7 @@ function progressText(r) {
   const e = DB.get(r.editionId) || r.snapshot || {}, p = Math.round(percent(r));
   if (r.status === 'Leído' && totalOf(r) && r.unit !== 'percent') r = { ...r, current: totalOf(r) };
   if (r.unit === 'pages') return `${num(r.current)}${num(e.pages) ? ' / ' + num(e.pages) : ''} págs.${num(e.pages) ? ` · ${p} %` : ''}`;
-  if (r.unit === 'minutes') return `${hm(num(r.current))}${num(e.minutes) ? ` de ${hm(num(e.minutes))} · ${p} %` : ''}`;
+  if (r.unit === 'minutes') return `${hhmm(r.current)}${num(e.minutes) ? ` de ${hhmm(e.minutes)} · ${p} %` : ''}`;
   return `${p} %`;
 }
 /* Total de la edición en la unidad de la lectura (0 si no se conoce). */

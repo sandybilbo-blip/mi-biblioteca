@@ -175,7 +175,7 @@ function clubsBlock() {
   const month = today().slice(0, 7);
   const list = clubEntries().filter(x => clubMonthOf(x) === month || (x.meeting >= today() && ['pending', 'reading'].includes(clubState(x).key)));
   if (!list.length) return '';
-  return `<div class="section between"><h3>Mis clubs</h3><a class="small" href="#/perfil/clubs">Ver todo</a></div><div class="clist">${list.map(homeClubRow).join('')}</div>`;
+  return `<div class="section between"><h3>Mis clubs</h3><a class="small" href="#/perfil/clubs">Ver todo</a></div><div class="clist home">${list.map(homeClubRow).join('')}</div>`;
 }
 const manualOptions = [['', 'Automático (según tus lecturas)'], ...Object.entries(CLUB_STATES).filter(([k]) => !['reading', 'pending'].includes(k)).map(([k, [t]]) => [k, t])];
 function addClubBook(preset) {

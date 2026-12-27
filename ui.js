@@ -12,7 +12,7 @@ const ICONS = {
 };
 function coverHTML(title, src, extra = '') {
   const p = PALETTES[[...String(title || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTES.length];
-  return `<div class="cover" style="background:linear-gradient(145deg,${p[0]},${p[1]})"><span>${esc(title)}</span>${safeSrc(src) ? `<img src="${esc(src)}" alt="Portada de ${esc(title)}" loading="lazy" onerror="this.remove()">` : ''}${extra}</div>`;
+  return `<div class="cover" style="background:linear-gradient(145deg,${p[0]},${p[1]})"><span>${esc(title)}</span>${safeSrc(src) ? `<img src="${esc(src)}" alt="Portada de ${esc(title)}" loading="lazy" onload="if (Math.abs(this.naturalWidth / this.naturalHeight - 1) < .08) this.parentNode.classList.add('square')" onerror="this.remove()">` : ''}${extra}</div>`;
 }
 const workCover = (w, extra) => coverHTML(w.title, coverOf(mainEdition(w)), extra);
 const starsText = v => { v = num(v); const full = Math.floor(v), half = v % 1 >= .5; return '★'.repeat(full) + (half ? '½' : '') + '☆'.repeat(5 - full - (half ? 1 : 0)); };
@@ -115,7 +115,7 @@ document.addEventListener('paste', e => {
   const touched = e => {
     const back = e.target.closest?.('.back');
     if (!back || e.target.matches('input[type=search], [aria-label^=Buscar], .pick-q')) return;
-    if (e.type !== 'click' || e.target.closest('.rate, .feel, .chip, .yesno button, .coverpick')) back.dirty = true;
+    if (e.type !== 'click' || e.target.closest('.rate, .feel, .chip, .yesno button, .coverpick, .result')) back.dirty = true;
   };
   ['input', 'change', 'click'].forEach(t => document.addEventListener(t, touched, true));
   // ¿Hay algo por encima que aún se pueda desplazar hacia arriba?
@@ -152,6 +152,14 @@ document.addEventListener('paste', e => {
     box.style.transition = 'transform .16s ease-in'; box.style.transform = 'translateY(100%)';
     setTimeout(close, 150);
   };
+  /* En el ordenador, Escape cierra la ventana de delante. */
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const back = $$('.back').pop(); if (!back) return;
+    e.preventDefault();
+    if (back.dirty && back.querySelector('form, [data-save]')) return ask('¿Cerrar sin guardar?\n\nLo que has cambiado se perderá.', { title: 'Sin guardar', yes: 'Cerrar sin guardar', no: 'Seguir aquí' }).then(ok => { if (ok) back.close?.(); });
+    back.close?.();
+  });
   document.addEventListener('touchend', end);
   document.addEventListener('touchcancel', end);
 })();
@@ -251,11 +259,31 @@ function readForm(form, fields) {
   }
   return out;
 }
+/* Cambia una casilla de minutos por dos, horas : minutos. La casilla original sigue guardando los minutos. */
+function hmField(input, on = true, text = '') {
+  const label = input.closest('label');
+  let box = label.querySelector('.hmbox');
+  if (text) { label.dataset.text ||= label.firstChild.textContent; label.firstChild.textContent = on ? text : label.dataset.text; }
+  if (!on) { if (box) box.hidden = true; input.type = 'number'; return; }
+  if (!box) {
+    box = document.createElement('span'); box.className = 'hmbox';
+    box.innerHTML = '<input type="number" min="0" inputmode="numeric" placeholder="00" aria-label="Horas"><b>:</b><input type="number" min="0" max="59" inputmode="numeric" placeholder="00" aria-label="Minutos">';
+    label.append(box);
+    const [h, m] = box.querySelectorAll('input');
+    box.addEventListener('input', () => input.value = h.value === '' && m.value === '' ? '' : num(h.value) * 60 + num(m.value));
+  }
+  if (box.hidden || input.type !== 'hidden') {
+    const [h, m] = box.querySelectorAll('input'), total = Math.round(num(input.value));
+    h.value = input.value === '' ? '' : Math.floor(total / 60); m.value = input.value === '' ? '' : String(total % 60).padStart(2, '0');
+  }
+  box.hidden = false; input.type = 'hidden';
+}
 /* El año sale de la fecha de publicación; páginas o minutos según el formato. */
 function linkBookFields(form) {
   const published = form.elements.published, year = form.elements.year;
   if (published && year) ['input', 'change'].forEach(t => published.addEventListener(t, () => { if (published.value) year.value = published.value.slice(0, 4); }));
   const format = form.elements.format, pages = form.elements.pages, minutes = form.elements.minutes;
+  if (minutes) hmField(minutes);
   if (!format || !pages || !minutes) return;
   const show = () => { const audio = format.value === 'Audiolibro'; pages.closest('label').hidden = audio; minutes.closest('label').hidden = !audio; };
   format.addEventListener('change', show); show();
