@@ -80,10 +80,12 @@ const published = e => e.published ? fdate(e.published) : e.year;
 const STATUS = ['Pendiente', 'Leyendo', 'Leído', 'En pausa', 'Abandonado'];
 const FORMATS = ['Libro físico', 'Libro electrónico (ebook)', 'Audiolibro'];
 const OWN = ['En propiedad', 'Prestado', 'Lista de deseos', 'Vendido', 'Regalado', 'Perdido', 'Devuelto', 'Colaboración'];
-const EMOTIONS = ['🥹 Me ha emocionado', '😂 Me ha hecho reír', '💔 Me ha roto el corazón', '😮 Me ha sorprendido', '🥰 Me ha enamorado', '😠 Me ha enfadado', '🤯 Me ha volado la cabeza', '🥱 Me ha aburrido', '🕊️ Me ha dejado en paz', '😶 Me ha dejado sin palabras'];
+const EMOTIONS = ['🥹 Me ha emocionado', '😂 Me ha hecho reír', '💔 Me ha roto el corazón', '😮 Me ha sorprendido', '🥰 Me ha enamorado', '😠 Me ha enfadado', '🤯 Me ha volado la cabeza', '🥱 Me ha aburrido', '😐 Ni fu ni fa', '😶 Me ha dejado sin palabras'];
 
 const editionsOf = w => DB.where('edition', 'workId', w.id);
 const copiesOf = e => DB.where('copy', 'editionId', e.id);
+/* Todos los nombres de una obra (cada edición e idioma), para buscar. */
+const titlesOf = w => uniq([w.title, w.baseTitle, w.originalTitle, ...editionsOf(w).map(e => e.title)]).join(' · ');
 const readingsOf = w => DB.where('reading', 'workId', w.id).sort((a, b) => (a.start || a.finish || '').localeCompare(b.start || b.finish || '') || a.created - b.created);
 const mainEdition = w => DB.get(w.coverEditionId) || editionsOf(w)[0];
 /* Una edición puede usar la portada de otra sin duplicar la imagen. */

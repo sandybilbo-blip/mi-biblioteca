@@ -736,15 +736,63 @@ button.gc{cursor:pointer}
 .sbook.next .cover{outline:3px solid #d9a21b;transform:translateY(-7px)}.sbook.next small{color:#8a6116;font-weight:700}
 .sbook.now .cover{outline:3px solid #6f8fd0}.sbook.now small{color:#3c5f9e;font-weight:700}
 .sagamodal .sagaacts{margin-top:16px}
+/* actual, próxima y barras de estadísticas */
+.modal.shelfpop{width:min(440px,100%);text-align:center}
+.shelfpop>.between:first-child{justify-content:center;position:relative;padding:0 34px}.shelfpop>.between:first-child [data-close]{position:absolute;right:0;top:2px}
+.shelfpop .shelves{margin-top:4px}.shelfpop .sbook{width:104px}.shelfpop .sbook .scover{height:142px}
+.shelfpop .sbook b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font:600 14px/1.15 var(--serif);min-height:0}
 /* en el móvil las ventanas suben desde abajo */
 @media(max-width:600px){
  .back:not(.top-align){align-items:flex-end;padding:0}
- .back:not(.top-align)>.modal,.back:not(.top-align)>.modal.fit,.back:not(.top-align)>.modal.picks,.back:not(.top-align)>.modal.rateq,.back:not(.top-align)>.modal.sharemodal,.back:not(.top-align)>.modal.sagaedit,.back:not(.top-align)>.modal.sagamodal{width:100%!important;max-width:100%;border-radius:26px 26px 0 0;max-height:92vh;max-height:92dvh;animation:sheet .25s ease;padding-bottom:max(18px,env(safe-area-inset-bottom))}
+ .back:not(.top-align)>.modal,.back:not(.top-align)>.modal.fit,.back:not(.top-align)>.modal.picks,.back:not(.top-align)>.modal.rateq,.back:not(.top-align)>.modal.sharemodal,.back:not(.top-align)>.modal.sagaedit,.back:not(.top-align)>.modal.sagamodal,.back:not(.top-align)>.modal.shelfpop{width:100%!important;max-width:100%;border-radius:26px 26px 0 0;max-height:92vh;max-height:92dvh;animation:sheet .25s ease;padding-bottom:max(18px,env(safe-area-inset-bottom))}
  .back:not(.top-align)>.modal::before{content:'';display:block;width:38px;height:4px;border-radius:9px;background:#cdb8e3;margin:-7px auto 9px}
  .back:not(.top-align)>.modal.sharemodal .actions{bottom:-18px;margin-bottom:-18px}
  .donemodal>.between:first-child{margin-top:16px}
- .sbook{width:78px}.sbook .scover{height:108px}
+ .sbook{width:78px}.sbook .scover{height:108px}.shelfpop .sbook{width:98px}.shelfpop .sbook .scover{height:134px}
 }
 @keyframes sheet{from{transform:translateY(40px);opacity:.4}}
 @media(prefers-reduced-motion:reduce){.back,.back>.modal{animation:none!important}}
+
+/* v11.16: Inicio, Diario y Estadísticas con el mismo aire que las ventanas */
+.addreview.full{justify-self:start;grid-column:1/-1}
+/* racha */
+.panel.streak{background:linear-gradient(165deg,#efe6fc,#fbe7f1);border:0;border-radius:24px}
+.streak .stext strong{font-size:44px}.streak .stext{font-family:var(--serif);font-style:italic;font-size:21px;color:#5e4474}.streak .stext small{font-family:'Inter',system-ui,sans-serif;font-style:normal}
+/* última, actual y próxima */
+.trio .panel{background:linear-gradient(165deg,#efe6fc,#fbe7f1);border:0;border-radius:22px}
+.trio h4{font-family:var(--serif);font-style:italic;font-weight:500;font-size:20px;color:#5e4474;margin:0}
+.trio .panel>.open,.trio .panel>div.stackc{width:100%;display:flex;justify-content:center;border-bottom:7px solid #d9c3e3;border-radius:3px;padding:0 0 1px}
+.trio .stackc{position:relative}
+.trio .stackc[data-n]::after{content:attr(data-n);grid-area:1/1;z-index:5;align-self:end;justify-self:start;margin:0 0 5px -7px;min-width:23px;height:23px;line-height:23px;border-radius:99px;background:#8062a4;color:#fff;font-size:11px;font-weight:700;text-align:center;box-shadow:0 2px 6px #3a2b4755}
+@media(max-width:600px){.trio h4{font-size:17px}}
+/* leyendo ahora */
+.nowbox{background:linear-gradient(165deg,#efe6fc,#fbe7f1);border-radius:24px;padding:14px}
+.nowbox>.between h3{font-family:var(--serif);font-style:italic;font-weight:500;font-size:25px;color:#5e4474;margin:0 0 6px}
+.nowbox .nowitem{margin:0;background:#ffffffb3;border:0;box-shadow:none;border-radius:18px;align-items:flex-start}
+.nowcover{width:96px;flex:none;text-decoration:none}.nowcover .cover{border-radius:9px;box-shadow:0 8px 16px #3a2b4740}
+.nowbox .nowitem h4{font-family:var(--serif);font-size:19px;line-height:1.15;overflow-wrap:anywhere}
+.nowbox .bar{height:8px;border-radius:9px;background:#fff;margin:9px 0 4px}.nowbox .bar i{background:linear-gradient(90deg,#8a63b8,#d9679b);border-radius:9px}
+.nowbtns{margin-top:9px;gap:6px}
+@media(max-width:400px){.nowcover{width:82px}.nowbtns .btn{flex:1 1 100%}}
+/* diario */
+.diary .calendar{background:linear-gradient(165deg,#efe6fc,#fbe7f1);border:0;border-radius:24px}
+.diary .calhead h3{font-family:var(--serif);font-style:italic;font-weight:500;color:#5e4474}
+.diary .mstats{gap:7px}.diary .mstats>div{background:#ffffffb3;border:0;border-radius:14px;padding:7px 3px}.diary .mstats strong{color:#5e4474}
+.diary .dcell{background:#ffffffa6}.diary .dcell.has{background:none}
+.diary h3{font-family:var(--serif);font-style:italic;font-weight:500;color:#5e4474}
+.diary .day{font-family:var(--serif);font-style:italic;font-weight:500;font-size:19px;color:#5e4474}
+.diary .entry{background:#fff;border:0;border-radius:20px}.diary .entry h4{font-family:var(--serif);font-size:18px}
+.diary .notecard{background:linear-gradient(135deg,#f0e9fb,#fbeaf2);border:0;border-radius:20px}
+.diary .timestats{border-radius:24px;border:0}
+/* estadísticas */
+.yearbox{background:linear-gradient(165deg,#efe6fc,#fbe7f1);border-radius:26px;padding:14px;text-align:center}
+.yearbox select{width:auto;border-radius:99px;border:0;background-color:#fff;font:italic 500 21px var(--serif);color:#5e4474;padding:4px 34px 4px 18px}
+.yearbox>strong{display:block;font:600 62px/1.05 var(--serif);color:#5e4474;margin-top:6px}.yearbox>span{font-size:12px;color:var(--muted)}
+.yfigs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px;max-width:520px;margin-left:auto;margin-right:auto}
+.yfigs div{background:#ffffffb3;border-radius:16px;padding:8px 4px;font-size:11px;color:var(--muted)}.yfigs b{display:block;font:600 22px var(--serif);color:#5e4474}
+.yearbox~.tiles .tile{border:0;border-radius:20px}.yearbox~.tiles strong{color:#5e4474}
+.yearbox~.cols .panel,.yearbox~.panel{border:0;border-radius:24px}
+.yearbox~.cols h4,.yearbox~.panel h3,.yearbox~.panel h4,.yearbox~.hero h3{font-family:var(--serif);font-style:italic;font-weight:500;font-size:22px;color:#5e4474}
+.yearbox~.cols .chart i{background:linear-gradient(#d9679b,#8a63b8);border-radius:99px;min-height:0}
+.yearbox~.cols .hbar .bar{border-radius:99px}.yearbox~.cols .hbar .bar i{background:linear-gradient(90deg,#8a63b8,#d9679b);border-radius:99px}
 *{font-variant-numeric:lining-nums!important}

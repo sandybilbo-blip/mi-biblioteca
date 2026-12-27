@@ -205,7 +205,7 @@ function editionPicker(m) {
   };
   const search = () => {
     const words = norm(input.value).split(/\s+/).filter(Boolean);
-    const list = DB.all('work').filter(w => words.every(x => norm(name(w)).includes(x))).sort((a, b) => a.title.localeCompare(b.title, 'es')).slice(0, 8);
+    const list = DB.all('work').filter(w => words.every(x => norm(name(w) + ' ' + titlesOf(w)).includes(x))).sort((a, b) => a.title.localeCompare(b.title, 'es')).slice(0, 8);
     found.innerHTML = list.map(w => `<button type="button" data-id="${esc(w.id)}">${esc(name(w))}</button>`).join('') || '<div class="small muted">No está en tu biblioteca.</div>';
     found.hidden = false;
   };
@@ -638,7 +638,7 @@ function addSession(w, preset = {}) {
   const eds = editionsOf(w);
   const label = r => `${r.status}${r.finish ? ' (' + fdate(r.finish) + ')' : ''} · ${editionLabel(DB.get(r.editionId) || r.snapshot)}`;
   const dropped = id => DB.get(id)?.status === 'Abandonado';
-  const wanted = preset.readingId ?? (active[active.length - 1] || all[all.length - 1])?.id ?? '';
+  const wanted = preset.readingId ?? active[active.length - 1]?.id ?? '';
   const chosen = dropped(wanted) ? '' : wanted;
   const first = DB.get(chosen);
   const fields = [
@@ -670,11 +670,29 @@ function addSession(w, preset = {}) {
   });
   const select = m.querySelector('[name=readingId]'), edition = m.querySelector('[name=editionId]').closest('label');
   const sync = () => edition.hidden = !!select.value;
-  select.onchange = () => { sync(); const r = DB.get(select.value); if (r?.status === 'Leído' && r.finish) m.querySelector('[name=date]').value = r.finish; };
-  sync();
+  const editionSelect = m.querySelector('[name=editionId]');
+  const audio = () => {
+    const r = DB.get(select.value);
+    return isAudio(r ? DB.get(r.editionId) || r.snapshot : DB.get(editionSelect.value) || eds[0]);
+  };
+  const fit = () => { sync(); m.querySelector('[name=minutes]').closest('label').hidden = !audio(); };
+  editionSelect.onchange = fit;
+  select.onchange = () => { fit(); const r = DB.get(select.value); if (r?.status === 'Leído' && r.finish) m.querySelector('[name=date]').value = r.finish; };
+  fit();
+  optionalNote(m);
+}
+const isAudio = e => e?.format === 'Audiolibro';
+/* La nota de la sesión solo se abre si se quiere. */
+function optionalNote(m) {
+  const box = m.querySelector('[name=note]'), label = box.closest('label');
+  if (box.value) return;
+  const add = document.createElement('button'); add.type = 'button'; add.className = 'addreview full'; add.textContent = '✎ Añadir nota';
+  label.hidden = true; label.before(add);
+  add.onclick = () => { add.remove(); label.hidden = false; box.focus(); };
 }
 function editSession(s) {
-  formModal('Editar sesión', [
+  const reading = DB.get(s.readingId), audio = isAudio(DB.get(reading?.editionId) || reading?.snapshot);
+  const m = formModal('Editar sesión', [
     ['date', 'Día', 'date', { required: true }], ['minutes', 'Minutos leídos', 'number'],
     ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas', 'number'], ['note', 'Nota de la sesión', 'textarea']
   ], s, v => {
@@ -687,32 +705,31 @@ function editSession(s) {
     DB.put(next);
     if (recalcReading(s.readingId, num(s.from)).finishedNow) setTimeout(() => celebrate(s.readingId));
   });
+  if (!audio) m.querySelector('[name=minutes]').closest('label').hidden = true;
+  optionalNote(m);
 }
 function deleteSession(id) {
   const s = DB.get(id);
   confirmDo('¿Eliminar esta sesión?', () => { DB.remove(id); recalcReading(s.readingId, num(s.from)); });
 }
-/* Ventana con las portadas de "Actual" o "Próxima". */
-function showShelf(kind) {
-  const items = kind === 'next'
-    ? nextIds().map(id => { const w = DB.get(id); return { w, cover: workCover(w) }; })
-    : DB.all('reading').filter(r => r.status === 'Leyendo' && DB.get(r.workId)).reverse().map(r => ({ w: DB.get(r.workId), cover: coverOfReading(r) }));
-  const m = shelfModal(kind === 'next' ? 'Próxima' : 'Actual', items, {
-    empty: kind === 'next' ? 'Todavía no has elegido tus próximas lecturas.' : 'No estás leyendo nada ahora.',
-    bare: true,
-    footer: kind === 'next' ? '<div class="actions"><button class="btn small" data-edit>✎ Editar</button></div>' : ''
-  });
-  m.addEventListener('click', e => { if (e.target.closest('[data-edit]')) { m.close(); pickNext(); } });
-}
-/* Una fila de portadas centrada; la ventana mide lo justo y, si hay muchas, se desliza. */
-function shelfModal(title, items, { empty = '', footer = '', count = false, bare = true, labels = false } = {}) {
-  const m = modal(title, `${count && !bare ? `<div class="small muted shelf-count">${items.length} ${items.length === 1 ? 'libro' : 'libros'}</div>` : ''}${items.length ? `<div class="carousel"><div class="track"><div>${items.map(x => `<a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${x.cover}${labels && x.label ? `<small>${esc(x.label)}</small>` : ''}</a>`).join('')}</div></div></div>` : `<p class="muted">${empty}</p>`}${footer}`);
-  const box = $('.modal', m);
-  box.classList.add('fit'); if (bare) box.classList.add('bare');
-  box.style.setProperty('--n', Math.min(innerWidth > 600 ? 6 : 4, Math.max(1, items.length)));
-  if (!items.length) box.classList.add('noitems');
+/* Portadas en estantería: "Actual", "Próxima" y las barras de Estadísticas. */
+function shelfPop(title, items, { empty = '', footer = '' } = {}) {
+  const books = items.map(({ w, cover, note = '' }) => `<a class="sbook" href="#/libro/${w.id}" title="${esc(w.title)}"><span class="scover">${cover}</span><b>${esc(w.title)}</b>${note ? `<small>${esc(note)}</small>` : ''}</a>`).join('');
+  const m = modal(title, `${items.length ? `<div class="shelves">${books}</div>` : `<p class="muted">${empty}</p>`}${footer}`);
+  $('.modal', m).classList.add('shelfpop');
   m.addEventListener('click', e => { if (e.target === m) m.close(); });
   return m;
+}
+function showShelf(kind) {
+  const next = kind === 'next';
+  const items = next
+    ? nextIds().map(id => { const w = DB.get(id); return { w, cover: workCover(w), note: authorsText(w) }; })
+    : DB.all('reading').filter(r => r.status === 'Leyendo' && DB.get(r.workId)).reverse().map(r => ({ w: DB.get(r.workId), cover: coverOfReading(r), note: Math.round(percent(r)) + ' %' }));
+  const m = shelfPop(next ? 'Lo siguiente' : 'Leyendo ahora', items, {
+    empty: next ? 'Todavía no has elegido tus próximas lecturas.' : 'No estás leyendo nada ahora.',
+    footer: next ? '<div class="done-btns"><button type="button" class="btn primary" data-edit>Elegir libros</button></div>' : ''
+  });
+  m.addEventListener('click', e => { if (e.target.closest('[data-edit]')) { m.close(); pickNext(); } });
 }
 function showSaga(key) {
   const books = sagaBooks(key); if (!books.length) return;
@@ -770,7 +787,7 @@ function pickNext() {
   const m = modal('Mis próximas lecturas', `<p class="small muted">Elige hasta 3. Para una relectura, búscala por su título.</p><input placeholder="Buscar…" aria-label="Buscar libro"><div id="picks" class="covergrid"></div><div class="actions"><button class="btn primary" data-save>Guardar</button></div>`);
   const draw = q => {
     const text = norm(q);
-    const shown = all.filter(w => { const s = statusOf(w); return (s === 'Pendiente' || chosen.has(w.id) || (text && s === 'Leído')) && norm(w.title + authorsText(w)).includes(text); });
+    const shown = all.filter(w => { const s = statusOf(w); return (s === 'Pendiente' || chosen.has(w.id) || (text && s === 'Leído')) && norm(titlesOf(w) + ' ' + authorsText(w)).includes(text); });
     $('#picks', m).innerHTML = shown.map(w => `<label class="coverpick" title="${esc(w.title + ' — ' + authorsText(w))}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}${statusOf(w) === 'Leído' ? ' · <b>Leído</b>' : ''}</small></label>`).join('') || '<p class="muted">No hay libros que coincidan.</p>';
   };
   $('input', m).oninput = e => draw(e.target.value);
@@ -910,7 +927,7 @@ function editCollection(c) {
 function pickBooks(col) {
   const items = allCopies().sort((a, b) => a.w.title.localeCompare(b.w.title, 'es')), chosen = new Set(chosenCopies(col));
   const m = modal(`Ejemplares de «${col.name}»`, `<input placeholder="Buscar…" aria-label="Buscar libro"><div id="picks" style="max-height:45vh;overflow:auto;margin:10px 0"></div><p class="tiny muted">Solo aparecen los libros que tienen algún ejemplar registrado.</p><div class="actions"><button class="btn primary" data-save>Guardar</button></div>`);
-  const draw = q => $('#picks', m).innerHTML = items.filter(x => norm(x.w.title + authorsText(x.w)).includes(norm(q))).map(x => `<label class="pickrow"><input type="checkbox" value="${esc(x.c.id)}"${chosen.has(x.c.id) ? ' checked' : ''}>${coverHTML(x.w.title, x.e.cover)}<span>${esc(x.w.title)}<small>${esc([editionLabel(x.e), x.c.location].filter(Boolean).join(' · '))}</small></span></label>`).join('') || '<p class="muted">No hay ejemplares.</p>';
+  const draw = q => $('#picks', m).innerHTML = items.filter(x => norm(titlesOf(x.w) + ' ' + authorsText(x.w)).includes(norm(q))).map(x => `<label class="pickrow"><input type="checkbox" value="${esc(x.c.id)}"${chosen.has(x.c.id) ? ' checked' : ''}>${coverHTML(x.w.title, x.e.cover)}<span>${esc(x.w.title)}<small>${esc([editionLabel(x.e), x.c.location].filter(Boolean).join(' · '))}</small></span></label>`).join('') || '<p class="muted">No hay ejemplares.</p>';
   $('input', m).oninput = e => draw(e.target.value);
   $('#picks', m).onchange = e => e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);
   $('[data-save]', m).onclick = () => { DB.put({ ...col, copyIds: [...chosen] }); m.close(); App.refresh(); };
@@ -945,7 +962,7 @@ function editGoal(g) {
   $('.actions', m).before(box);
   const q = $('input', box), grid = $('.covergrid', box);
   const draw = () => {
-    const works = DB.all('work').filter(w => norm(w.title + ' ' + authorsText(w) + ' ' + (w.saga || '')).includes(norm(q.value))).sort((a, b) => chosen.has(b.id) - chosen.has(a.id) || a.title.localeCompare(b.title, 'es'));
+    const works = DB.all('work').filter(w => norm(titlesOf(w) + ' ' + authorsText(w) + ' ' + (w.saga || '')).includes(norm(q.value))).sort((a, b) => chosen.has(b.id) - chosen.has(a.id) || a.title.localeCompare(b.title, 'es'));
     grid.innerHTML = works.map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small></label>`).join('');
     $('.picked-n', box).textContent = `${chosen.size} elegidos`;
   };
@@ -1002,7 +1019,7 @@ function addToBooks(key, value, done) {
   const works = DB.all('work').filter(w => !(w[key] || []).some(x => norm(x) === norm(value))).sort((a, b) => a.title.localeCompare(b.title, 'es'));
   const m = modal(`Añadir «${value}»`, `<p class="small muted">Marca los libros a los que quieras ponérselo.${one ? ' Los que ya tienen otra ambientación la cambiarán por esta.' : ''}</p><input placeholder="Buscar título, autor o saga…" aria-label="Buscar libro"><div class="covergrid"></div><div class="actions"><button type="button" class="btn primary" data-save disabled>Añadir</button></div>`);
   const grid = $('.covergrid', m), save = $('[data-save]', m);
-  const draw = q => grid.innerHTML = works.filter(w => norm([w.title, authorsText(w), w.saga].join(' ')).includes(norm(q))).map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small>${one && w.settings?.length ? `<small class="has">Tiene: ${esc(w.settings.join(', '))}</small>` : ''}</label>`).join('') || '<p class="muted">No hay libros que mostrar.</p>';
+  const draw = q => grid.innerHTML = works.filter(w => norm([titlesOf(w), authorsText(w), w.saga].join(' ')).includes(norm(q))).map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small>${one && w.settings?.length ? `<small class="has">Tiene: ${esc(w.settings.join(', '))}</small>` : ''}</label>`).join('') || '<p class="muted">No hay libros que mostrar.</p>';
   $('input', m).oninput = e => draw(e.target.value);
   grid.onchange = e => {
     e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);

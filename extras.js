@@ -175,7 +175,7 @@ function addClubBook(preset) {
   if (sel) sel.onchange = showNew;
   showNew();
   const draw = q => {
-    const found = norm(q) ? works.filter(w => norm(w.title + authorsText(w)).includes(norm(q))).slice(0, 24) : works.filter(w => w.id === chosen);
+    const found = norm(q) ? works.filter(w => norm(titlesOf(w) + ' ' + authorsText(w)).includes(norm(q))).slice(0, 24) : works.filter(w => w.id === chosen);
     $('.clubpicks', box).innerHTML = found.map(w => `<button type="button" class="coverpick${w.id === chosen ? ' on' : ''}" data-pick="${w.id}" title="${esc(w.title)}" aria-label="${esc(w.title)}">${workCover(w)}<small>${esc(w.title)}</small></button>`).join('');
   };
   $('.clubq', box).oninput = e => draw(e.target.value);

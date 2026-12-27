@@ -46,6 +46,80 @@ function modal(title, html, { onClose } = {}) {
   return back;
 }
 
+/* Pegar una fecha copiada de cualquier sitio (22/08/2022, 22-8-22, 22 de agosto de 2022…). */
+function parseDate(text) {
+  const t = norm(String(text)).replace(/[\u200e\u200f]/g, '').trim();
+  let d, m, y, x;
+  if ((x = t.match(/\b(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})\b/))) [, y, m, d] = x;
+  else if ((x = t.match(/\b(\d{1,2})\s*[\/.-]\s*(\d{1,2})\s*[\/.-]\s*(\d{4}|\d{2})\b/))) [, d, m, y] = x;
+  else if ((x = t.match(/\b(\d{1,2})\s*(?:de\s+)?([a-z]{3,})\.?\s*(?:de\s+|del\s+|,\s*)?(\d{4})\b/))) {
+    [, d, , y] = x;
+    m = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'].indexOf(x[2].slice(0, 3).replace('set', 'sep')) + 1;
+  } else return '';
+  y = +y; m = +m; d = +d;
+  if (y < 100) y += y > 70 ? 1900 : 2000;
+  const date = new Date(y, m - 1, d);
+  return m >= 1 && date.getMonth() === m - 1 && date.getDate() === d ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : '';
+}
+document.addEventListener('paste', e => {
+  const input = document.activeElement;
+  if (input?.type !== 'date') return;
+  e.preventDefault();
+  const value = parseDate(e.clipboardData.getData('text'));
+  if (!value) return toast('No reconozco esa fecha. Prueba así: 22/08/2022.');
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+});
+
+/* En el móvil, las ventanas se cierran deslizando hacia abajo. */
+(() => {
+  let drag = null;
+  const phone = () => matchMedia('(max-width: 600px)').matches;
+  // Para saber si hay algo escrito que se perdería.
+  const touched = e => {
+    const back = e.target.closest?.('.back');
+    if (!back || e.target.matches('input[type=search], [aria-label^=Buscar], .pick-q')) return;
+    if (e.type !== 'click' || e.target.closest('.rate, .feel, .chip, .yesno button, .coverpick')) back.dirty = true;
+  };
+  ['input', 'change', 'click'].forEach(t => document.addEventListener(t, touched, true));
+  // ¿Hay algo por encima que aún se pueda desplazar hacia arriba?
+  const scrolled = (el, stop) => { for (; el && el !== stop.parentElement; el = el.parentElement) if (el.scrollTop > 0) return true; return false; };
+  document.addEventListener('touchstart', e => {
+    drag = null;
+    const box = e.target.closest?.('.back > .modal');
+    if (!box || !phone() || e.touches.length > 1 || e.target.closest('input[type=range], textarea, canvas') || scrolled(e.target, box)) return;
+    drag = { box, x: e.touches[0].clientX, y: e.touches[0].clientY, time: Date.now(), moved: 0, on: false };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!drag) return;
+    const dx = e.touches[0].clientX - drag.x, dy = e.touches[0].clientY - drag.y;
+    if (!drag.on) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (dy <= 0 || Math.abs(dx) > dy) { drag = null; return; }
+      drag.on = true; drag.box.style.animation = 'none'; drag.box.style.transition = 'none';
+    }
+    e.preventDefault();
+    drag.moved = Math.max(0, dy); drag.box.style.transform = `translateY(${drag.moved}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (!drag) return;
+    const { box, moved, time, on } = drag, back = box.parentElement; drag = null;
+    if (!on) return;
+    const reset = () => { box.style.transition = 'transform .2s ease'; box.style.transform = ''; };
+    const fast = moved > 40 && moved / (Date.now() - time) > .6;
+    if (moved < 110 && !fast) return reset();
+    const close = () => back.close?.();
+    if (back.dirty && box.querySelector('form, [data-save]')) {
+      reset();
+      return ask('¿Cerrar sin guardar?\n\nLo que has cambiado se perderá.', { title: 'Sin guardar', yes: 'Cerrar sin guardar', no: 'Seguir aquí' }).then(ok => { if (ok) close(); });
+    }
+    box.style.transition = 'transform .16s ease-in'; box.style.transform = 'translateY(100%)';
+    setTimeout(close, 150);
+  };
+  document.addEventListener('touchend', end);
+  document.addEventListener('touchcancel', end);
+})();
+
 /* Formulario genérico: fields = [clave, etiqueta, tipo, opciones] */
 function fieldHTML([key, label, type = 'text', opts = {}], v) {
   const full = opts.full || type === 'textarea' || type === 'rate' || type === 'multi' ? ' class="full"' : '';
