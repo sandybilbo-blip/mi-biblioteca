@@ -81,6 +81,43 @@ function pickSlot(id) {
   });
 }
 
+/* ---------- orden de las secciones (en cada dispositivo) ---------- */
+const PROFILE_BLOCKS = [['figures', 'Mis cifras'], ['vida', 'Vida lectora'], ['wishes', 'Lista de deseos'], ['collabs', 'Colaboraciones recientes'], ['quotes', 'Mis citas'], ['spent', 'Gasto en libros']];
+const SCREENS = { home: { key: 'homeOrder', title: 'Organizar Inicio', hash: '#/inicio' }, profile: { key: 'profOrder', title: 'Organizar Mi perfil', hash: '#/perfil' } };
+const screenBlocks = screen => screen === 'home' ? HOME : PROFILE_BLOCKS;
+let organizing = '';
+function ordered(screen) {
+  const all = screenBlocks(screen).map(x => x[0]), saved = store.get(SCREENS[screen].key, []).filter(k => all.includes(k));
+  // Una sección nueva entra donde le toca por defecto.
+  all.forEach((k, i) => { if (!saved.includes(k)) saved.splice(i, 0, k); });
+  return saved;
+}
+const shownIn = (screen, k) => screen === 'home' ? homeShown().includes(k) : !store.get('profHidden', []).includes(k);
+const organizeBtn = screen => `<div class="orgbar"><button type="button" class="linkbtn" data-act="organize" data-id="${screen}">⇅ Organizar</button></div>`;
+function organizeView(screen) {
+  const names = Object.fromEntries(screenBlocks(screen)), order = ordered(screen);
+  return `<div class="organize"><div class="between"><h2 class="display">${SCREENS[screen].title}</h2>${btn('org-done', 'Listo', '', 'small primary')}</div>
+  <div class="orglist">${order.map((k, i) => {
+    const on = shownIn(screen, k);
+    return `<div class="orgrow${on ? '' : ' off'}"><span>${names[k]}</span><button type="button" class="btn small" data-act="org-show" data-id="${screen}|${k}" aria-pressed="${on}">${on ? 'Visible' : 'Oculta'}</button><button type="button" class="btn small round" data-act="org-move" data-id="${screen}|${k}|-1" aria-label="Subir ${names[k]}"${i ? '' : ' disabled'}>▲</button><button type="button" class="btn small round" data-act="org-move" data-id="${screen}|${k}|1" aria-label="Bajar ${names[k]}"${i < order.length - 1 ? '' : ' disabled'}>▼</button></div>`;
+  }).join('')}</div>
+  <p class="small muted">Este orden es solo de este dispositivo.</p>
+  <div class="actions center">${btn('org-send', 'Usar este orden en mis otros dispositivos', '', 'small')}</div></div>`;
+}
+/* Copiar el orden a los demás: solo cuando se pide. */
+function sendLayout() {
+  const stamp = Date.now();
+  store.set('layoutStamp', stamp);
+  DB.put({ id: 'pref-layout', type: 'pref', stamp, home: ordered('home'), homeShown: homeShown(), profile: ordered('profile'), profHidden: store.get('profHidden', []) });
+  toast(Sync.cfg ? 'Enviado. Tus otros dispositivos lo aplicarán al sincronizar.' : 'Guardado. Para que llegue a otros dispositivos, conecta la sincronización.');
+}
+function applyLayout() {
+  const p = DB.get('pref-layout');
+  if (!p?.stamp || p.stamp <= store.get('layoutStamp', 0)) return;
+  store.set('layoutStamp', p.stamp);
+  store.set('homeOrder', p.home); store.set('home2', p.homeShown); store.set('profOrder', p.profile); store.set('profHidden', p.profHidden);
+}
+
 /* ---------- Inicio ---------- */
 const HOME = [['streak', 'Racha de lectura'], ['trio', 'Última, actual y próxima'], ['pick', '¿Qué leo ahora?'], ['clubs', 'Clubs de lectura'], ['reading', 'Leyendo ahora (con progreso)'], ['quote', 'Cita del día'], ['goals', 'Retos'], ['favorites', 'Favoritos'], ['recent', 'Añadidos recientemente'], ['months', 'Lecturas por meses'], ['upcoming', 'Próximas novedades']];
 const homeShown = () => {
@@ -193,7 +230,8 @@ V.inicio = () => {
     recent: () => `<div class="section"><h3>Añadidos recientemente</h3></div><div class="recent">${grid(works.slice(-30).reverse())}</div>`,
     months: monthsBlock
   };
-  return driveBanner() + HOME.filter(h => show.includes(h[0])).map(h => sections[h[0]]()).join('');
+  if (organizing === 'home') return organizeView('home');
+  return driveBanner() + organizeBtn('home') + ordered('home').filter(k => show.includes(k)).map(k => sections[k]()).join('');
 };
 
 /* ---------- Biblioteca ---------- */
@@ -651,7 +689,7 @@ const quoteNotes = () => DB.all('note').filter(n => n.kind === 'Cita' && n.text 
 function spent(year) {
   return DB.all('copy').filter(c => DB.get(c.workId) && (c.bought || '').startsWith(year) && !['Colaboración', 'Prestado', 'Devuelto', 'Lista de deseos'].includes(c.state)).reduce((a, c) => a + num(c.price), 0);
 }
-V.perfil = tab => tab === 'ajustes' ? settingsView() : tab === 'clubs' ? clubsView() : profileView();
+V.perfil = (tab, id) => tab === 'ajustes' ? settingsView() : tab === 'clubs' ? (id ? clubSummary(id) : clubsView()) : profileView();
 function profileView() {
   const p = profile(), year = today().slice(0, 4), works = DB.all('work');
   const read = works.filter(w => readingsOf(w).some(r => r.status === 'Leído'));
@@ -662,31 +700,40 @@ function profileView() {
     return `<button type="button" class="fcard f${i}" data-act="fav-slot" data-id="${i}" aria-label="${w ? esc(w.title) + ': cambiar favorito' : 'Elegir libro favorito'}">${w ? workCover(w) : '<span class="fempty">＋</span>'}</button>`;
   }).join('');
   const since = monthBefore(monthBefore(today()));
-  const recentCollabs = collabCopies().filter(c => c.bought >= since && c.bought <= today()).length;
+  const recentCollabs = collabCopies().filter(c => c.bought >= since && c.bought <= today() && collabState(c) !== 'Cancelada').length;
   const row = (href, icon, title, note) => `<a class="prow" href="${href}"><i>${icon}</i><span>${title}</span><b>${note}</b><em>›</em></a>`;
+  if (organizing === 'profile') return profileTabs('') + organizeView('profile');
   const total = spent(year);
-  return `${profileTabs('')}<div class="phead"><div class="fan">${fan}</div><label class="pphoto" title="Cambiar mi foto">${p.photo ? `<img src="${esc(safeSrc(p.photo))}" alt="Mi foto">` : '<span>＋<small>foto</small></span>'}<input type="file" accept="image/*" data-profilephoto hidden aria-label="Subir mi foto"></label></div>
-  <div class="pfigures"><div><strong>${read.length}</strong><small>${read.length === 1 ? 'libro leído' : 'libros leídos'}</small></div><div><strong class="word">${esc(genre)}</strong><small>género favorito</small></div><div><strong>${best}</strong><small>mejor racha (${best === 1 ? 'día' : 'días'})</small></div></div>
-  ${vidaCard()}
-  <div class="plist">
-    ${row('#/deseos', '♡', 'Lista de deseos', wishWorks().length)}
-    ${row('#/colaboraciones', '🤝', 'Colaboraciones recientes', recentCollabs)}
-    ${row('#/citas', '❝', 'Mis citas', quoteNotes().length)}
-    <button type="button" class="prow" data-act="spent" aria-expanded="${spentShown}"><i>€</i><span>Gasto en libros este año</span><b>${spentShown ? total.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' }) : '••••'}</b><em>${spentShown ? '▴' : '▾'}</em></button>
-    ${spentShown ? '<p class="tiny muted">Suma el precio de los ejemplares con fecha de adquisición de este año.</p>' : ''}
-  </div>`;
+  const blocks = {
+    figures: () => `<div class="pfigures"><div><strong>${read.length}</strong><small>${read.length === 1 ? 'libro leído' : 'libros leídos'}</small></div><div><strong class="word">${esc(genre)}</strong><small>género favorito</small></div><div><strong>${best}</strong><small>mejor racha (${best === 1 ? 'día' : 'días'})</small></div></div>`,
+    vida: vidaCard,
+    wishes: () => row('#/deseos', '♡', 'Lista de deseos', wishWorks().length),
+    collabs: () => row('#/colaboraciones', '🤝', 'Colaboraciones recientes', recentCollabs),
+    quotes: () => row('#/citas', '❝', 'Mis citas', quoteNotes().length),
+    spent: () => `<button type="button" class="prow" data-act="spent" aria-expanded="${spentShown}"><i>€</i><span>Gasto en libros este año</span><b>${spentShown ? total.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' }) : '••••'}</b><em>${spentShown ? '▴' : '▾'}</em></button>${spentShown ? '<p class="tiny muted">Suma el precio de los ejemplares con fecha de adquisición de este año.</p>' : ''}`
+  };
+  // Las filas seguidas comparten la misma caja, estén donde estén.
+  const rows = ['wishes', 'collabs', 'quotes', 'spent'], hidden = store.get('profHidden', []);
+  let body = '', group = '';
+  const flush = () => { if (group) body += `<div class="plist">${group}</div>`; group = ''; };
+  for (const k of ordered('profile').filter(k => !hidden.includes(k))) {
+    if (rows.includes(k)) group += blocks[k]();
+    else { flush(); body += blocks[k](); }
+  }
+  flush();
+  return `${profileTabs('')}${organizeBtn('profile')}<div class="phead"><div class="fan">${fan}</div><label class="pphoto" title="Cambiar mi foto">${p.photo ? `<img src="${esc(safeSrc(p.photo))}" alt="Mi foto">` : '<span>＋<small>foto</small></span>'}<input type="file" accept="image/*" data-profilephoto hidden aria-label="Subir mi foto"></label></div>${body}`;
 }
 function settingsView() {
-  const c = Sync.cfg, show = homeShown();
+  const c = Sync.cfg;
   const loans = DB.all('copy').filter(x => x.loanTo && !x.loanBack && DB.get(x.workId));
   return `${profileTabs('ajustes')}
   <div class="stack section">
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
   ${drivePanel()}
-  <p class="tiny muted">Mi biblioteca · versión 11.13</p>
+  <p class="tiny muted">Mi biblioteca · versión 11.15</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
-  <div class="panel"><h3>Mi pantalla de inicio</h3><div class="stack">${HOME.map(([k, t]) => `<label class="row"><input type="checkbox" data-home="${k}"${show.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</div></div>
+  <div class="panel"><h3>Orden de las pantallas</h3><p class="small muted">Sube, baja u oculta las secciones.</p><div class="row">${btn('organize', 'Organizar Inicio', 'home')}${btn('organize', 'Organizar Perfil', 'profile')}</div></div>
   <div class="panel"><h3>Nombres y etiquetas</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${[...Object.entries(TAXO), ...Object.entries(EDTAXO)].map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
   ${hidePanel()}
   <div class="panel"><h3>Ubicaciones</h3>${ubicaciones().map(l => `<div class="between small" style="margin-top:7px"><span>📍 ${esc(l.path)}</span>${btn('del-location', '🗑', l.id, 'small')}</div>`).join('') || '<p class="small muted">Se crean al indicar dónde está un ejemplar.</p>'}</div>
@@ -825,19 +872,29 @@ function ownButtons(w) {
 }
 
 /* ---------- colaboraciones ---------- */
-const lateBadge = c => collabState(c) !== 'Completada' && collabUnpublished(c) ? '<span class="late soon">No publicado</span>' : collabLate(c) ? '<span class="late">⏳ +2 meses</span>' : '';
+const lateBadge = c => !['Completada', 'Cancelada'].includes(collabState(c)) && collabUnpublished(c) ? '<span class="late soon">No publicado</span>' : collabLate(c) ? '<span class="late">⏳ +2 meses</span>' : '';
 const collabChecks = c => `<div class="row">${[['collabIg', 'Instagram'], ['collabBlog', 'Blog']].map(([k, t]) => `<label class="row collabcheck"><input type="checkbox" data-check="${k}" data-id="${c.id}"${c[k] ? ' checked' : ''}> ${t}</label>`).join('')}</div>`;
+/* Cancelar a mano, o recuperar; si es por el libro, se explica. */
+function collabCancelRow(c) {
+  const state = collabState(c);
+  if (state === 'Completada') return '';
+  if (state !== 'Cancelada') return `<button type="button" class="linkbtn" data-act="collab-cancel" data-id="${c.id}">Cancelar colaboración</button>`;
+  const auto = collabAuto(c);
+  return auto ? `<p class="tiny muted">Cancelada porque el libro está ${auto}.</p>` : `<button type="button" class="linkbtn" data-act="collab-cancel" data-id="${c.id}">Recuperar colaboración</button>`;
+}
+const collabActions = c => (collabState(c) === 'Cancelada' ? '' : collabChecks(c)) + collabCancelRow(c);
 const collabEdition = c => { const e = DB.get(c.editionId); return e?.language || ''; };
 const collabMeta = c => [c.collabFrom && esc(c.collabFrom), esc(collabEdition(c)), c.bought && 'Recibido el ' + fdate(c.bought)].filter(Boolean).join(' · ');
 function collabRow(c) {
   const w = DB.get(c.workId), e = DB.get(c.editionId);
-  return `<div class="panel collab"><a href="#/libro/${w.id}" class="collabcover">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</a><div style="min-width:0"><a href="#/libro/${w.id}"><b>${esc(w.title)}</b></a><div class="small muted">${collabMeta(c)}</div><div class="chips"><span class="chip on">${collabState(c)}</span>${lateBadge(c)}</div>${collabChecks(c)}</div></div>`;
+  return `<div class="panel collab"><a href="#/libro/${w.id}" class="collabcover">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</a><div style="min-width:0"><a href="#/libro/${w.id}"><b>${esc(w.title)}</b></a><div class="small muted">${collabMeta(c)}</div><div class="chips"><span class="chip on">${collabState(c)}</span>${lateBadge(c)}</div>${collabActions(c)}</div></div>`;
 }
 const collabCopies = () => DB.all('copy').filter(c => c.collab && DB.get(c.workId));
 const collabFilter = { open: '', state: '', done: '' };
 V.colaboraciones = () => {
   const every = collabCopies().sort((a, b) => (a.bought || '9999').localeCompare(b.bought || '9999'));
-  const pending = every.filter(c => collabState(c) !== 'Completada').sort((a, b) => collabLate(b) - collabLate(a));
+  const cancelled = every.filter(c => collabState(c) === 'Cancelada').reverse();
+  const pending = every.filter(c => !['Completada', 'Cancelada'].includes(collabState(c))).sort((a, b) => collabLate(b) - collabLate(a));
   const finishedOnes = every.filter(c => collabState(c) === 'Completada').reverse();
   const pick = (key, label, first, values) => {
     if (!values.includes(collabFilter[key])) collabFilter[key] = '';
@@ -855,11 +912,11 @@ V.colaboraciones = () => {
     : view === 'shelf' ? `<div class="shelf">${copies.map(c => `<a class="book" href="#/libro/${c.workId}" title="${esc(DB.get(c.workId).title)}">${cover(c, late(c))}</a>`).join('')}</div>`
     : `<div class="grid">${copies.map(c => { const w = DB.get(c.workId); return `<a class="book" href="#/libro/${w.id}">${cover(c, late(c))}<h4 title="${esc(w.title)}">${esc(w.title)}</h4><div class="sub">${esc(c.collabFrom || authorsText(w))}</div><div class="sub">${esc(collabState(c))}</div></a>`; }).join('')}</div>`;
   const controls = `<div class="between" style="margin:0 0 16px"><div class="chips">${[['gallery', '▦ Galería'], ['shelf', '▥ Estantería'], ['cards', '▤ Diario']].map(([v, t]) => `<button class="chip${view === v ? ' on' : ''}" data-act="collab-view" data-id="${v}">${t}</button>`).join('')}</div></div>`;
-  return `${libHead('colaboraciones')}<div class="section"></div>${every.length ? `${controls}<div class="between collabhead"><h3>Pendientes (${open.length})</h3><span class="row">${openSelects}</span></div>${open.length ? list(open) : `<p class="muted small">${pending.length ? 'Ninguna con ese filtro.' : 'No tienes nada pendiente. 🎉'}</p>`}<div class="between collabhead section"><h3>Completadas (${done.length})</h3><span class="row">${doneSelects}</span></div>${list(done)}` : '<p class="muted small">Marca «Es una colaboración» o elige el estado «Colaboración» al añadir un libro o un ejemplar, y aparecerá aquí.</p>'}`;
+  return `${libHead('colaboraciones')}<div class="section"></div>${every.length ? `${controls}<div class="between collabhead"><h3>Pendientes (${open.length})</h3><span class="row">${openSelects}</span></div>${open.length ? list(open) : `<p class="muted small">${pending.length ? 'Ninguna con ese filtro.' : 'No tienes nada pendiente. 🎉'}</p>`}<div class="between collabhead section"><h3>Completadas (${done.length})</h3><span class="row">${doneSelects}</span></div>${list(done)}${cancelled.length ? `<details class="cancelfold section"${store.get('cancelOpen', false) ? ' open' : ''}><summary><h3>Canceladas (${cancelled.length})</h3></summary>${list(cancelled)}</details>` : ''}` : '<p class="muted small">Marca «Es una colaboración» o elige el estado «Colaboración» al añadir un libro o un ejemplar, y aparecerá aquí.</p>'}`;
 };
 /* Resumen en la ficha del libro: una caja por ejemplar recibido. */
 function collabPanel(w) {
-  return DB.where('copy', 'workId', w.id).filter(c => c.collab).map(c => `<div class="panel collabbox"><div class="between"><b>🤝 Colaboración</b><span class="chips"><span class="chip on">${collabState(c)}</span>${lateBadge(c)}</span></div><div class="small muted">${collabMeta(c)}</div>${c.collabNotes ? `<div class="small">${esc(c.collabNotes)}</div>` : ''}${collabChecks(c)}</div>`).join('');
+  return DB.where('copy', 'workId', w.id).filter(c => c.collab).map(c => `<div class="panel collabbox"><div class="between"><b>🤝 Colaboración</b><span class="chips"><span class="chip on">${collabState(c)}</span>${lateBadge(c)}</span></div><div class="small muted">${collabMeta(c)}</div>${c.collabNotes ? `<div class="small">${esc(c.collabNotes)}</div>` : ''}${collabActions(c)}</div>`).join('');
 }
 
 /* ---------- próximas novedades ---------- */

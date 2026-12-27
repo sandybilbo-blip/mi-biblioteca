@@ -1,27 +1,63 @@
 /* ---------- «Elige por mí», clubs de lectura y copia en Google Drive ---------- */
 
-/* ¿Qué leo ahora? Un pendiente al azar, con filtros. */
-const pick = { genre: '', tag: '', short: false, id: '' };
+/* ¿Qué leo ahora? Pendientes al azar; de una saga, solo el tomo que toca. */
+const pick = { genre: '', tag: '', short: false, ids: [] };
 const pagesOf = w => num(mainEdition(w)?.pages);
-function pickPool() {
-  return DB.all('work').filter(w => statusOf(w) === 'Pendiente' && !isWish(w) && isOut(w)
-    && (!pick.genre || (w.genres || []).includes(pick.genre)) && (!pick.tag || (w.tags || []).includes(pick.tag))
-    && (!pick.short || (pagesOf(w) && pagesOf(w) <= 300)));
+const wasRead = w => readingsOf(w).some(r => r.status === 'Leído');
+function sagaNext(name) {
+  const books = DB.all('work').filter(w => w.saga && norm(w.saga) === norm(name));
+  if (books.some(w => ['Leyendo', 'En pausa'].includes(statusOf(w)))) return null;
+  const main = books.filter(w => !isExtra(w));
+  const next = main.filter(w => !wasRead(w) && !main.some(o => o !== w && sagaOrder(o) === sagaOrder(w) && wasRead(o))).sort((a, b) => sagaOrder(a) - sagaOrder(b))[0];
+  if (!next) return null;
+  // Sin saltos: los tomos anteriores tienen que estar en la biblioteca (y leídos).
+  const n = sagaOrder(next);
+  if (n < 1e9) for (let i = 1; i < n; i++) if (!main.some(w => sagaOrder(w) === i)) return null;
+  return next;
 }
-const another = pool => { const rest = pool.filter(w => w.id !== pick.id), list = rest.length ? rest : pool; return list[Math.floor(Math.random() * list.length)]; };
+/* Extras sin leer que van antes del tomo propuesto. */
+const extrasBefore = w => !w.saga || isExtra(w) || sagaOrder(w) === 1e9 ? [] : DB.all('work')
+  .filter(x => x.saga && norm(x.saga) === norm(w.saga) && isExtra(x) && sagaOrder(x) < sagaOrder(w) && !wasRead(x) && statusOf(x) === 'Pendiente' && !isWish(x))
+  .sort((a, b) => sagaOrder(a) - sagaOrder(b));
+function pickBase() {
+  const cache = new Map();
+  const nextOf = name => { const k = norm(name); if (!cache.has(k)) cache.set(k, sagaNext(name)?.id); return cache.get(k); };
+  return DB.all('work').filter(w => statusOf(w) === 'Pendiente' && !isWish(w) && isOut(w) && (!w.saga || nextOf(w.saga) === w.id));
+}
+const pickPool = (base = pickBase()) => base.filter(w => (!pick.genre || (w.genres || []).includes(pick.genre)) && (!pick.tag || (w.tags || []).includes(pick.tag))
+  && (!pick.short || (pagesOf(w) && pagesOf(w) <= 300)));
+/* 3 a pantalla completa, 2 a media pantalla, 1 en el móvil. */
+const pickCount = () => innerWidth >= 1040 ? 3 : innerWidth >= 600 ? 2 : 1;
+const shuffled = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(x => x[1]);
+function currentPicks(pool, n) {
+  const kept = pick.ids.map(id => pool.find(w => w.id === id)).filter(Boolean);
+  const more = shuffled(pool.filter(w => !kept.includes(w))).slice(0, Math.max(0, n - kept.length));
+  const all = [...kept, ...more];
+  pick.ids = all.map(w => w.id);
+  return all.slice(0, n);
+}
+function otherPicks() {
+  const pool = pickPool(), n = pickCount(), shown = pick.ids.slice(0, n);
+  // Primero los que no se están viendo; si no hay bastantes, se repite alguno.
+  const fresh = shuffled(pool.filter(w => !shown.includes(w.id))), rest = shuffled(pool.filter(w => shown.includes(w.id)));
+  pick.ids = [...fresh, ...rest].slice(0, n).map(w => w.id);
+}
 function pickBlock() {
-  const base = DB.all('work').filter(w => statusOf(w) === 'Pendiente' && !isWish(w) && isOut(w));
+  const base = pickBase();
   if (!base.length) return '';
-  const pool = pickPool();
-  let w = pool.find(x => x.id === pick.id);
-  if (!w && pool.length) { w = another(pool); pick.id = w.id; }
+  const pool = pickPool(base), n = pickCount(), list = currentPicks(pool, n);
   const select = (key, label) => {
     const values = uniq(base.flatMap(x => x[key === 'genre' ? 'genres' : 'tags'] || [])).sort((a, b) => a.localeCompare(b, 'es'));
     return values.length ? `<select data-pickf="${key}" aria-label="${label}" class="pchip${pick[key] ? ' on' : ''}"><option value="">${label}</option>${values.map(v => `<option${v === pick[key] ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>` : '';
   };
-  return `<div class="section pickcard"><h3>¿Qué leo ahora?</h3><div class="pfilters">${select('genre', 'Género')}${select('tag', 'Trope')}<button type="button" class="pchip${pick.short ? ' on' : ''}" data-act="pick-short" aria-pressed="${pick.short}" title="Hasta 300 páginas">Cortito</button></div>
-  ${w ? `<div class="pbody"><a href="#/libro/${w.id}" class="pcover">${workCover(w)}</a><div><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}${pagesOf(w) ? ' · ' + pagesOf(w) + ' págs.' : ''}</div></div></div>
-  <div class="row pbtns">${btn('add-reading', 'Empezar a leer', w.id, 'small primary')}${btn('pick-queue', 'A próximas', w.id, 'small')}${btn('pick-other', '↻ Otro', '', 'small')}</div>` : '<p class="small muted">Ningún pendiente cumple esos filtros.</p>'}</div>`;
+  const other = btn('pick-other', n > 1 ? '↻ Otros' : '↻ Otro', '', 'small');
+  const card = w => {
+    const extras = extrasBefore(w);
+    return `<div class="pitem"><div class="pbody"><a href="#/libro/${w.id}" class="pcover">${workCover(w)}</a><div><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}${pagesOf(w) ? ' · ' + pagesOf(w) + ' págs.' : ''}</div>${extras.length ? `<div class="pextra">Antes de este tienes ${extras.length === 1 ? 'un extra' : extras.length + ' extras'} sin leer: ${extras.map(x => `<a href="#/libro/${x.id}">#${esc(x.sagaNumber)}</a>`).join(', ')}</div>` : ''}</div></div>
+  <div class="row pbtns">${btn('add-reading', 'Empezar a leer', w.id, 'small primary')}${btn('pick-queue', 'A próximas', w.id, 'small')}${n === 1 ? other : ''}</div></div>`;
+  };
+  return `<div class="section pickcard" data-n="${n}"><div class="between"><h3>¿Qué leo ahora?</h3>${n > 1 && pool.length > n ? other : ''}</div><div class="pfilters">${select('genre', 'Género')}${select('tag', 'Trope')}<button type="button" class="pchip${pick.short ? ' on' : ''}" data-act="pick-short" aria-pressed="${pick.short}" title="Hasta 300 páginas">Cortito</button></div>
+  ${list.length ? `<div class="pgrid n${n}">${list.map(card).join('')}</div>` : '<p class="small muted">Ningún pendiente cumple esos filtros.</p>'}</div>`;
 }
 function pickToNext(id) {
   const pref = DB.get('pref-next'), ids = nextIds();
@@ -71,14 +107,47 @@ function clubsView() {
   return `${profileTabs('clubs')}<div class="between chead"><h2 class="display">Mis clubs</h2><span class="myear">${btn('club-month', '‹', '-1', 'small round')}<b>${FULL_MONTHS[m - 1]} ${y}</b>${btn('club-month', '›', '1', 'small round')}</span></div>
   ${t.total ? `<p class="small muted">Este mes: ${t.done} de ${t.total} cumplidos</p>` : ''}
   <div class="clist">${list.map(clubRow).join('') || '<p class="muted small">No hay libros de club con reunión este mes.</p>'}</div>
-  <div class="actions center">${btn('club-add', '＋ Libro del mes', '', 'primary')}</div>
-  ${clubs.length ? `<h4 class="ihead">Historial por club</h4>${clubs.map(c => {
-    const mine = all.filter(x => x.clubId === c.id), year = clubTally(mine.filter(x => x.meeting.startsWith(String(y))));
-    return `<details class="panel clubfold" data-club="${c.id}"${openClubs.has(c.id) ? ' open' : ''}><summary><h3>${esc(c.name)}</h3><span class="small muted">${year.total ? `${y}: ${year.done} de ${year.total}` : mine.length + (mine.length === 1 ? ' libro' : ' libros')}</span></summary><div class="clist">${[...mine].reverse().map(clubRow).join('')}</div><div class="row">${btn('club-rename', 'Cambiar nombre', c.id, 'small')}${btn('club-del', 'Eliminar club', c.id, 'small danger')}</div></details>`;
-  }).join('')}` : ''}`;
+  <div class="actions center">${btn('club-add', '＋ Libro del mes', '', 'primary')}${btn('club-new', '＋ Nuevo club')}</div>
+  ${clubs.length ? `<h4 class="ihead">Resumen de cada club</h4><div class="plist">${clubs.map(c => {
+    const mine = all.filter(x => x.clubId === c.id), t = clubTally(mine.filter(x => x.meeting.startsWith(String(y))));
+    return `<a class="prow" href="#/perfil/clubs/${c.id}"><i>📚</i><span>${esc(c.name)}</span><b>${t.total ? `${y}: ${t.done} de ${t.total}` : mine.length + (mine.length === 1 ? ' libro' : ' libros')}</b><em>›</em></a>`;
+  }).join('')}</div>` : ''}`;
 }
-const openClubs = new Set();
-document.addEventListener('toggle', e => { const id = e.target.dataset?.club; if (id) openClubs[e.target.open ? 'add' : 'delete'](id); }, true);
+function newClub() {
+  formModal('Nuevo club', [['name', 'Nombre del club', 'text', { required: true, full: true }]], {}, v => {
+    const name = v.name.trim();
+    if (!name) return false;
+    if (DB.all('club').some(c => norm(c.name) === norm(name))) { toast('Ya tienes un club con ese nombre.'); return false; }
+    DB.put({ type: 'club', name });
+  });
+}
+/* Resumen de un club en un año. */
+let clubYear = '';
+const clubYearList = (id, year) => clubEntries().filter(x => x.clubId === id && x.meeting.startsWith(year));
+function clubFigures(list) {
+  const keys = list.map(x => clubState(x).key), count = (...k) => keys.filter(x => k.includes(x)).length;
+  const done = count('done', 'already'), late = count('late'), unfinished = count('unfinished'), unread = count('unread'), closed = done + late + unfinished + unread;
+  const figures = [[done, done === 1 ? 'cumplido' : 'cumplidos']];
+  if (late) figures.push([late, 'tarde']);
+  if (unfinished) figures.push([unfinished, unfinished === 1 ? 'inconcluso' : 'inconclusos']);
+  if (unread) figures.push([unread, unread === 1 ? 'no leído' : 'no leídos']);
+  if (closed) figures.push([Math.round(done / closed * 100) + ' %', 'a tiempo']);
+  return figures;
+}
+const shortState = k => ({ done: 'Cumplido', already: 'Ya leído', late: 'Tarde', reading: 'Leyendo', pending: 'Pendiente', unfinished: 'Inconcluso', unread: 'No leído', skip: 'Saltado' })[k];
+function clubSummary(id) {
+  const c = DB.get(id);
+  if (!c || c.type !== 'club') return clubsView();
+  const year = clubYear || today().slice(0, 4), list = clubYearList(id, year);
+  return `${profileTabs('clubs')}<a class="small" href="#/perfil/clubs">← Clubs</a><div class="between chead"><h2 class="display">${esc(c.name)}</h2><span class="row"><span class="myear">${btn('club-year', '‹', '-1', 'small round')}<b>${year}</b>${btn('club-year', '›', '1', 'small round')}</span>${list.length ? shareBtn('club', id + '~' + year) : ''}</span></div>
+  ${list.length ? `<div class="cfigures">${clubFigures(list).map(([v, t]) => `<div><strong>${v}</strong><small>${t}</small></div>`).join('')}</div>
+  <div class="cgrid">${list.map(x => {
+    const w = DB.get(x.workId), k = clubState(x).key;
+    return `<button type="button" class="cbook s-${k}" data-act="club-entry" data-id="${x.id}" aria-label="${esc(w.title)}: ${shortState(k)}. Cambiar"><small>${MONTH_NAMES[+x.meeting.slice(5, 7) - 1]}</small><span>${workCover(w)}</span><b>${shortState(k)}</b></button>`;
+  }).join('')}</div>` : `<p class="muted small">No hay libros de este club en ${year}.</p>`}
+  <div class="actions center">${btn('club-add', '＋ Libro del mes', id, 'primary small')}</div>
+  <div class="row">${btn('club-rename', 'Cambiar nombre', id, 'small')}${btn('club-del', 'Eliminar club', id, 'small danger')}</div>`;
+}
 /* En Inicio: lo de este mes y lo que tengas pendiente más adelante. */
 function clubsBlock() {
   const month = today().slice(0, 7);
@@ -87,13 +156,13 @@ function clubsBlock() {
   return `<div class="section between"><h3>Mis clubs</h3><a class="small" href="#/perfil/clubs">Ver todo</a></div><div class="clist">${list.map(clubRow).join('')}</div>`;
 }
 const manualOptions = [['', 'Automático (según tus lecturas)'], ...Object.entries(CLUB_STATES).filter(([k]) => !['reading', 'pending'].includes(k)).map(([k, [t]]) => [k, t])];
-function addClubBook() {
+function addClubBook(preset) {
   const clubs = DB.all('club').sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const works = DB.all('work').sort((a, b) => a.title.localeCompare(b.title, 'es'));
   let chosen = '';
   const month = clubMonth && clubMonth !== today().slice(0, 7) ? clubMonth + '-15' : '';
   const box = modal('Libro del mes', `<form class="form clubform">
-    ${clubs.length ? `<label class="full">Club<select name="club">${clubs.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}<option value="">＋ Otro club…</option></select></label>` : ''}
+    ${clubs.length ? `<label class="full">Club<select name="club">${clubs.map(c => `<option value="${c.id}"${c.id === preset ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="">＋ Otro club…</option></select></label>` : ''}
     <label class="full newclub">Nombre del club<input name="clubname"></label>
     <label class="full">Fecha de la reunión<input name="meeting" type="date" required value="${month}"></label>
     <label class="full">Libro<input class="clubq" placeholder="Busca en tu biblioteca…" autocomplete="off"></label>
@@ -134,13 +203,13 @@ function editClubBook(id) {
   });
   $('.actions', m).insertAdjacentHTML('afterbegin', `<a class="btn small" href="#/libro/${w.id}">Ver el libro</a><button type="button" class="btn small danger" data-remove>Quitar</button>`);
   $('a', $('.actions', m)).onclick = () => m.close();
-  $('[data-remove]', m).onclick = () => { if (confirm('¿Quitar este libro del club? El libro sigue en tu biblioteca.')) { DB.remove(id); m.close(); App.refresh(); } };
+  $('[data-remove]', m).onclick = () => confirmDo('¿Quitar este libro del club?\n\nEl libro sigue en tu biblioteca.', () => { DB.remove(id); m.close(); }, { yes: 'Quitar' });
 }
 function renameClub(id) {
   const c = DB.get(id);
   formModal('Nombre del club', [['name', 'Nombre', 'text', { required: true, full: true }]], c, v => { if (!v.name) return false; DB.put({ ...c, name: v.name }); });
 }
-const deleteClub = id => confirmDo(`¿Eliminar el club «${DB.get(id).name}» y su historial? Los libros siguen en tu biblioteca.`, () => DB.remove(id, ...DB.all('clubbook').filter(x => x.clubId === id).map(x => x.id)));
+const deleteClub = id => confirmDo(`¿Eliminar el club «${DB.get(id).name}» y su historial? Los libros siguen en tu biblioteca.`, () => { DB.remove(id, ...DB.all('clubbook').filter(x => x.clubId === id).map(x => x.id)); location.hash = '#/perfil/clubs'; });
 
 /* ---------- copia de seguridad en Google Drive ---------- */
 /* Permiso mínimo (drive.file): la app solo ve los archivos que ella misma crea. */

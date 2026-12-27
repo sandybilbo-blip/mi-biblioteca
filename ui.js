@@ -171,4 +171,27 @@ function formModal(title, fields, values, onSave, { before = '', save = 'Guardar
   form.addEventListener('submit', e => { e.preventDefault(); if (onSave(readForm(form, fields)) !== false) { m.close(); App.refresh(); } });
   return m;
 }
-function confirmDo(message, fn) { if (confirm(message)) { fn(); App.refresh(); } }
+/* Preguntas con el estilo de la app. Devuelve true (sí), false (no) o null (cerrada sin contestar). */
+function ask(message, { title = '¿Seguro?', yes = 'Sí', no = 'Cancelar', danger = false, icon = '', info = false } = {}) {
+  return new Promise(resolve => {
+    const [head, ...rest] = String(message).split('\n\n');
+    const m = modal(title, `${icon ? `<div class="askicon" aria-hidden="true">${icon}</div>` : ''}<p class="askhead">${esc(head)}</p>${rest.length ? `<p class="askmore">${esc(rest.join('\n\n'))}</p>` : ''}<div class="askbtns"><button type="button" class="btn ${danger ? 'danger solid' : 'primary'}" data-yes>${yes}</button>${info ? '' : `<button type="button" class="btn" data-no>${no}</button>`}</div>`);
+    $('.modal', m).classList.add('askmodal');
+    let done = false;
+    const end = value => { if (done) return; done = true; document.removeEventListener('keydown', key, true); m.remove(); resolve(value); };
+    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); end(null); } };
+    document.addEventListener('keydown', key, true);
+    m.close = () => end(null);
+    m.addEventListener('click', e => { if (e.target.closest('[data-yes]')) end(true); else if (e.target.closest('[data-no]')) end(false); else if (e.target.closest('[data-close]') || e.target === m) end(null); });
+    $('[data-yes]', m).focus();
+  });
+}
+/* Dentro de un formulario: pregunta y, al contestar, vuelve a guardar. */
+function askFirst(m, key, message, options) {
+  m.answers ||= {};
+  if (key in m.answers) return m.answers[key];
+  ask(message, options).then(a => { if (a === null) return; m.answers[key] = a; $('form', m).requestSubmit(); });
+}
+function confirmDo(message, fn, { yes = 'Eliminar', title = '¿Seguro?', icon = '🗑' } = {}) {
+  ask(message, { title, yes, icon, danger: true }).then(ok => { if (ok) { fn(); App.refresh(); } });
+}

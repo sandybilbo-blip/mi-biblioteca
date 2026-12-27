@@ -35,6 +35,7 @@ const Trail = {
 const App = {
   route() { return location.hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch { return p; } }); },
   refresh() {
+    applyLayout();
     let [page, a, b] = this.route(); if (!V[page]) page = 'inicio';
     const y = scrollY;
     $('#view').innerHTML = V[page](a, b);
@@ -59,16 +60,39 @@ function fitRecent() {
   });
 }
 addEventListener('resize', fitRecent);
+/* «¿Qué leo ahora?» enseña más o menos propuestas según el ancho de la ventana. */
+addEventListener('resize', () => { const shown = document.querySelector('.pickcard[data-n]'); if (shown && +shown.dataset.n !== pickCount() && !document.querySelector('.back')) App.refresh(); });
 
 const ACTIONS = {
   add: () => addBook(),
   share: (id, el) => { const [kind, ...rest] = id.split('|'); if (kind === 'saga') el.closest('.back')?.close(); shareImage(kind, rest.join('|')); },
   'home-goal': id => { const open = store.get('homeGoals', []); store.set('homeGoals', open.includes(id) ? open.filter(x => x !== id) : [...open, id]); App.refresh(); },
   'pick-short': () => { pick.short = !pick.short; App.refresh(); },
-  'pick-other': () => { const w = another(pickPool()); if (w) pick.id = w.id; App.refresh(); },
+  'pick-other': () => { otherPicks(); App.refresh(); },
+  organize: screen => { organizing = screen; if (location.hash === SCREENS[screen].hash) { App.refresh(); scrollTo(0, 0); } else location.hash = SCREENS[screen].hash; },
+  'org-done': () => { organizing = ''; App.refresh(); scrollTo(0, 0); },
+  'org-move': id => {
+    const [screen, k, step] = id.split('|'), order = ordered(screen), i = order.indexOf(k), j = i + +step;
+    if (j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]]; store.set(SCREENS[screen].key, order); App.refresh();
+  },
+  'org-show': id => {
+    const [screen, k] = id.split('|'), key = screen === 'home' ? 'home2' : 'profHidden';
+    const now = screen === 'home' ? homeShown() : store.get('profHidden', []);
+    store.set(key, now.includes(k) ? now.filter(x => x !== k) : [...now, k]); App.refresh();
+  },
+  'org-send': () => sendLayout(),
+  'collab-cancel': id => {
+    const c = DB.get(id), off = !!c.collabCancel;
+    const set = () => { DB.put({ ...DB.get(id), collabCancel: !off }); App.refresh(); toast(off ? 'Colaboración recuperada.' : 'Colaboración cancelada.'); };
+    if (off) return set();
+    ask('¿Cancelar esta colaboración?\n\nEl libro se queda como está y podrás recuperarla.', { title: 'Colaboración', yes: 'Cancelar colaboración', no: 'Volver', icon: '🤝' }).then(ok => { if (ok) set(); });
+  },
+  'club-new': () => newClub(),
+  'club-year': step => { clubYear = String(+(clubYear || today().slice(0, 4)) + +step); App.refresh(); },
   'pick-queue': id => pickToNext(id),
   'club-month': step => { const [y, m] = (clubMonth || today().slice(0, 7)).split('-').map(Number); clubMonth = today(new Date(y, m - 1 + +step, 1, 12)).slice(0, 7); App.refresh(); },
-  'club-add': () => addClubBook(),
+  'club-add': id => addClubBook(id),
   'club-entry': id => editClubBook(id),
   'club-rename': id => renameClub(id),
   'club-del': id => deleteClub(id),
@@ -110,7 +134,7 @@ const ACTIONS = {
   'del-copy': id => confirmDo('¿Eliminar este ejemplar?', () => DB.remove(id)),
   'add-reading': id => {
     const w = DB.get(id);
-    if (readingsOf(w).some(r => r.status === 'Leyendo') && !confirm('Ya tienes una lectura en curso de este libro. Para apuntar avances usa «Actualizar» o «Sesión».\n\n¿Quieres abrir otra lectura distinta?')) return;
+    if (readingsOf(w).some(r => r.status === 'Leyendo')) return ask('Ya tienes una lectura en curso de este libro.\n\nPara apuntar avances usa «Actualizar» o «Sesión». ¿Quieres abrir otra lectura distinta?', { title: 'Lectura en curso', yes: 'Abrir otra', icon: '📖' }).then(ok => { if (ok) editReading(w); });
     editReading(w);
   },
   'edit-reading': id => { const r = DB.get(id); editReading(DB.get(r.workId), r); },
@@ -171,7 +195,7 @@ const ACTIONS = {
   },
   'sync-now': async () => { await Sync.run(); toast(Sync.status || 'Sin conexión'); },
   'sync-out': () => { Sync.logout(); App.refresh(); },
-  'del-location': id => confirmDo('¿Quitar esta ubicación de la lista? Los ejemplares conservan el texto.', () => DB.remove(id)),
+  'del-location': id => confirmDo('¿Quitar esta ubicación de la lista?\n\nLos ejemplares conservan el texto.', () => DB.remove(id), { yes: 'Quitar' }),
   returned: id => { const c = DB.get(id); DB.put({ ...c, loanBack: today(), state: c.state === 'Prestado' ? 'En propiedad' : c.state }); App.refresh(); }
 };
 
@@ -219,11 +243,10 @@ function bind() {
     if ('sagafilter' in d) { sagaFilter = t.value; App.refresh(); }
     if ('collabfilter' in d) { collabFilter[d.collabfilter] = t.value; App.refresh(); }
     if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
-    if (d.home) { store.set('home2', $$('[data-home]').filter(x => x.checked).map(x => x.dataset.home)); }
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
     if ('import' in d && t.files[0]) {
       try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); migrateCollab(); App.refresh(); }
-      catch (err) { alert('No se ha podido importar: ' + err.message); }
+      catch (err) { ask('No se ha podido importar.\n\n' + err.message, { title: 'Importar', yes: 'Entendido', info: true }); }
     }
   });
   view.addEventListener('submit', async e => {
@@ -231,8 +254,9 @@ function bind() {
     e.preventDefault();
     const f = e.target.elements, button = $('button', e.target); button.disabled = true;
     try { await Sync.login(f.url.value, f.key.value, f.email.value, f.password.value); App.refresh(); toast(Sync.status); }
-    catch (err) { button.disabled = false; alert(err.message); }
+    catch (err) { button.disabled = false; ask(err.message, { title: 'Sincronización', yes: 'Entendido', info: true }); }
   });
+  view.addEventListener('toggle', e => { if (e.target.matches('.cancelfold')) store.set('cancelOpen', e.target.open); }, true);
   view.addEventListener('rated', e => {
     const reading = e.target.closest('[data-reading]');
     if (reading) {
@@ -244,7 +268,7 @@ function bind() {
     if (box && e.detail.name === 'work') { DB.put({ ...DB.get(box.dataset.work), rating: e.detail.value, ratingCleared: !e.detail.value }); App.refresh(); }
   });
   $('.nav').addEventListener('click', e => { if (e.target.closest('a')) Trail.stack = []; });
-  addEventListener('hashchange', () => { $$('.back').forEach(m => m.close()); App.refresh(); scrollTo(0, 0); });
+  addEventListener('hashchange', () => { if (organizing && location.hash !== SCREENS[organizing].hash) organizing = ''; $$('.back').forEach(m => m.close()); App.refresh(); scrollTo(0, 0); });
   addEventListener('online', () => Sync.run());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) Sync.run(); });
 }

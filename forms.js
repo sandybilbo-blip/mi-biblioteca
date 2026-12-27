@@ -87,9 +87,15 @@ const collabFields = () => [
   ['collabIg', 'Reseña publicada en Instagram', 'checkbox'], ['collabBlog', 'Reseña publicada en el Blog', 'checkbox'],
   ['collabNotes', 'Notas de la colaboración', 'textarea', { rows: 2 }]
 ];
+/* Libro descartado o abandonado: la colaboración queda cancelada mientras siga así. */
+function collabAuto(c) {
+  const w = DB.get(c.workId), s = w && statusOf(w);
+  return s === 'Descartado' || s === 'Abandonado' ? s.toLowerCase() : '';
+}
 /* Con una de las dos reseñas publicada, la colaboración está completada. */
 function collabState(c) {
   if (c.collabIg || c.collabBlog) return 'Completada';
+  if (c.collabCancel || collabAuto(c)) return 'Cancelada';
   const read = DB.where('reading', 'workId', c.workId).map(r => r.status);
   return read.includes('Leído') ? 'Falta reseña' : read.includes('Leyendo') ? 'Leyendo' : 'Por leer';
 }
@@ -100,7 +106,7 @@ function collabUnpublished(c) {
   return date ? date > today() : !(year && year < num(today().slice(0, 4)));
 }
 function collabLate(c) {
-  if (collabState(c) === 'Completada' || !c.bought || collabUnpublished(c)) return false;
+  if (['Completada', 'Cancelada'].includes(collabState(c)) || !c.bought || collabUnpublished(c)) return false;
   const d = new Date(today() + 'T12:00:00'); d.setMonth(d.getMonth() - 2);
   return c.bought <= d.toISOString().slice(0, 10);
 }
@@ -251,7 +257,11 @@ function addBook(preset = {}) {
     const existing = v.existing && DB.get(v.existing);
     if (!existing) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
-      if (same && confirm(`Ya tienes «${same.title}». ¿Añadirlo como otra edición del mismo libro?\n\nAceptar: otra edición. Cancelar: libro aparte.`)) v.existing = same.id;
+      if (same) {
+        const other = askFirst(m, 'same-' + same.id, `Ya tienes «${same.title}».\n\n¿Lo añado como otra edición del mismo libro?`, { title: 'Libro repetido', yes: 'Otra edición', no: 'Libro aparte', icon: '📚' });
+        if (other === undefined) return false;
+        if (other) v.existing = same.id;
+      }
     }
     const { work, edition } = createBook({ ...v, ...copyData(v, v.own, isDigital(v)), own: v.own, workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
     // Otra edición sin portada propia: usa la que ya tenía el libro.
@@ -558,7 +568,9 @@ function rateReading(readingId, previous) {
   const current = num(w.rating);
   if (current === rating) return;
   const reread = readingsOf(w).some(x => x.id !== r.id && (x.status === 'Leído' || num(x.rating)));
-  if (!current || !reread || confirm(`Antes le diste ${starsText(current)} y ahora ${starsText(rating)}.\n\n¿Cambio la valoración general del libro?`)) DB.put({ ...w, rating, ratingCleared: false });
+  const apply = () => DB.put({ ...DB.get(w.id), rating, ratingCleared: false });
+  if (!current || !reread) return apply();
+  ask(`Antes le diste ${starsText(current)} y ahora ${starsText(rating)}.\n\n¿Cambio la valoración general del libro?`, { title: 'Valoración', yes: 'Cambiarla', no: 'Dejar la de antes', icon: '⭐' }).then(ok => { if (ok) { apply(); App.refresh(); } });
 }
 /* Al acabar el último libro de una saga, pregunta si la saga termina ahí (cuando no hay otra ventana abierta). */
 function askSagaEnd(readingId) {
@@ -569,25 +581,57 @@ function askSagaEnd(readingId) {
     const key = norm(w.saga), info = sagaInfo(key), saved = sagaRecord(info.name);
     if (info.state !== 'uptodate' || info.read < info.total || saved.asked === info.total) return;
     const m = modal('¿La saga termina aquí?', `<p>Has leído todo lo que tienes de <b>${esc(info.name)}</b>.</p><div class="actions"><button type="button" class="btn" data-no>Aún no / No lo sé</button><button type="button" class="btn primary" data-yes>Sí, está terminada</button></div>`);
-    const answer = yes => { DB.put({ ...sagaRecord(info.name), asked: info.total, ...(yes ? { closed: info.total } : {}) }); m.close(); App.refresh(); if (yes) setTimeout(() => showSaga(key)); };
+    const answer = yes => { DB.put({ ...sagaRecord(info.name), asked: info.total, ...(yes ? { closed: info.total } : {}) }); m.close(); App.refresh(); };
     $('[data-no]', m).onclick = () => answer(false);
     $('[data-yes]', m).onclick = () => answer(true);
   };
   setTimeout(wait, 700);
 }
-/* Al terminar un libro: invita a valorarlo, sin obligar. */
+/* Al terminar un libro: valoración, huellas y, si apetece, reseña. Nada es obligatorio. */
 function celebrate(readingId) {
   const r = DB.get(readingId), w = r && DB.get(r.workId); if (!w) return;
   askSagaEnd(readingId);
-  const m = formModal('¡Libro terminado! 🎉', [['rating', 'Mi valoración', 'rate'], ['review', 'Mis impresiones', 'textarea', { rows: 5 }]], { rating: r.rating, review: r.review }, v => {
-    const previous = num(DB.get(readingId).rating);
-    DB.put({ ...DB.get(readingId), rating: v.rating, review: v.review });
-    rateReading(readingId, previous);
-  }, { before: `<p class="muted">${esc(w.title)}</p>`, save: 'Guardar valoración' });
-  // Guarda la valoración y abre la imagen para compartir.
-  const image = document.createElement('button'); image.type = 'button'; image.className = 'btn share'; image.innerHTML = SHARE_ICON + ' Crear imagen';
-  image.onclick = () => { $('form', m).requestSubmit(); shareImage('finished', readingId); };
-  $('.actions', m).prepend(image);
+  const e = DB.get(r.editionId) || r.snapshot || {};
+  const days = r.start && r.finish ? Math.round((Date.parse(r.finish) - Date.parse(r.start)) / 864e5) + 1 : 0;
+  const size = e.format === 'Audiolibro' ? (num(e.minutes) ? hm(num(e.minutes)) : '') : num(e.pages) ? num(e.pages) + ' páginas' : '';
+  const facts = [days > 0 && days + (days === 1 ? ' día' : ' días'), size].filter(Boolean).join(' · ');
+  const felt = new Set(w.emotions || []);
+  const names = () => [...felt].map(x => x.slice(x.indexOf(' ') + 1)).join(' · ');
+  const m = modal('¡Libro terminado!', `<p class="done-sub">${esc(w.title)} · ${esc(authorsText(w))}</p>${facts ? `<p class="done-facts">${facts}</p>` : ''}
+  <div class="done-cover">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</div>
+  <div class="done-rate">${rateHTML('done', r.rating)}</div>
+  <div class="done-label">¿Qué has sentido?</div>
+  <div class="feels">${EMOTIONS.map(x => `<button type="button" class="feel${felt.has(x) ? ' on' : ''}" data-feel="${esc(x)}" aria-pressed="${felt.has(x)}" aria-label="${esc(x.slice(x.indexOf(' ') + 1))}" title="${esc(x.slice(x.indexOf(' ') + 1))}">${x.split(' ')[0]}</button>`).join('')}</div>
+  <p class="feelnames" aria-live="polite">${esc(names())}</p>
+  <button type="button" class="addreview" data-review>✎ ${w.review ? 'Ver o editar mi reseña' : 'Añadir reseña'}</button>
+  <div class="reviewbox" hidden><textarea rows="5" aria-label="Mi reseña" placeholder="Qué te ha parecido…">${esc(w.review)}</textarea><label class="check small"><input type="checkbox" data-spoiler${w.spoiler ? ' checked' : ''}> Contiene spoilers</label></div>
+  <div class="done-btns"><button type="button" class="btn primary" data-save>Guardar</button><button type="button" class="linkbtn" data-image>Guardar y crear imagen</button></div>`);
+  $('.modal', m).classList.add('donemodal');
+  petals(m);
+  const save = () => {
+    const rating = num($('.rate', m).dataset.value), previous = num(DB.get(readingId).rating);
+    const text = $('textarea', m).value.trim(), work = DB.get(w.id);
+    DB.put({ ...work, emotions: [...felt], review: text, spoiler: $('[data-spoiler]', m).checked });
+    DB.put({ ...DB.get(readingId), rating });
+    m.close(); App.refresh(); rateReading(readingId, previous); App.refresh();
+  };
+  m.addEventListener('click', ev => {
+    const f = ev.target.closest('[data-feel]');
+    if (f) {
+      const v = f.dataset.feel; felt.has(v) ? felt.delete(v) : felt.add(v);
+      f.classList.toggle('on', felt.has(v)); f.setAttribute('aria-pressed', felt.has(v)); $('.feelnames', m).textContent = names();
+    }
+    if (ev.target.closest('[data-review]')) { $('.reviewbox', m).hidden = false; ev.target.closest('[data-review]').hidden = true; $('textarea', m).focus(); }
+    if (ev.target.closest('[data-save]')) save();
+    if (ev.target.closest('[data-image]')) { save(); shareImage('finished', readingId); }
+  });
+}
+/* Una lluvia corta de pétalos, que no estorba. */
+function petals(back) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div'); box.className = 'petals'; box.setAttribute('aria-hidden', 'true');
+  box.innerHTML = Array.from({ length: 26 }, (_, i) => `<i style="left:${Math.random() * 100}%;animation-delay:${(Math.random() * .9).toFixed(2)}s;animation-duration:${(2 + Math.random() * 1.4).toFixed(2)}s;--drift:${Math.round(Math.random() * 90 - 45)}px;--spin:${Math.round(Math.random() * 540 - 270)}deg;background:${['#f3b9d2', '#e6c3f0', '#c9b0ee', '#f8cfdc'][i % 4]};width:${8 + i % 4 * 2}px"></i>`).join('');
+  back.append(box); setTimeout(() => box.remove(), 4500);
 }
 function addSession(w, preset = {}) {
   const all = readingsOf(w), active = all.filter(r => r.status === 'Leyendo' || r.status === 'En pausa');
@@ -672,23 +716,42 @@ function shelfModal(title, items, { empty = '', footer = '', count = false, bare
 }
 function showSaga(key) {
   const books = sagaBooks(key); if (!books.length) return;
-  const name = books[0].saga;
-  const m = shelfModal(name, books.map(w => ({ w, cover: workCover(w), label: String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : '' })), { bare: false, labels: true, footer: `<div class="sagaacts">${completeSaga(key) ? shareBtn('saga', key) : '<span></span>'}<span class="marksaga"></span></div>` });
+  const name = books[0].saga, info = sagaInfo(key), done = info.closed, dropped = info.dropped;
+  const next = dropped ? null : sagaNext(name);
+  const label = w => {
+    const status = statusOf(w);
+    if (wasRead(w)) return [num(w.rating) ? '★ ' + String(num(w.rating)).replace('.', ',') : 'Leído', 'read'];
+    if (status === 'Leyendo' || status === 'En pausa') return [status, 'now'];
+    if (next && w.id === next.id && isOut(w)) return ['Te toca', 'next'];
+    if (!isOut(w)) { const d = editionsOf(w).map(e => e.published).filter(x => x > today()).sort()[0]; return [d ? 'Sale ' + shortDate(d) : 'Sin publicar', 'off']; }
+    return [status === 'Pendiente' ? (isWish(w) ? 'En deseos' : 'Pendiente') : status, 'off'];
+  };
+  const counted = books.filter(w => !isExtra(w)), total = info.total, read = info.read;
+  const state = dropped ? 'Abandonada' : info.state === 'done' ? 'Terminada' : done ? 'Marcada como terminada' : '';
+  const shelf = books.map(w => {
+    const [text, cls] = label(w), n = String(w.sagaNumber ?? '');
+    return `<a class="sbook ${cls}${isExtra(w) ? ' extra' : ''}" href="#/libro/${w.id}" title="${esc(w.title)}" aria-label="${n ? '#' + esc(n) + ' ' : ''}${esc(w.title)}: ${text}"><span class="scover">${workCover(w)}</span><b>${n ? '#' + esc(n) : ''}</b><small>${text}</small></a>`;
+  }).join('');
+  const icon = (cls, on, title, content) => `<button type="button" class="pencil ${cls}${on ? ' on' : ''}" aria-label="${title}" title="${title}">${content}</button>`;
+  const m = modal(name, `<p class="sagasub">${read} de ${total} leídos${state ? ' · ' + state : ''}</p><div class="sagabar"><i style="width:${total ? Math.min(100, read / total * 100) : 0}%"></i></div>
+  <div class="shelves">${shelf}</div>
+  <div class="sagaacts">${completeSaga(key) ? shareBtn('saga', key) : '<span></span>'}<span class="marksaga">${icon('sclose', done, done ? 'Desmarcar como terminada' : 'Marcar como terminada', '✓')}${icon('sdrop', dropped, dropped ? 'Volver a seguirla' : 'Abandonar la saga', '✕')}${icon('sedit', false, 'Editar saga', ICONS['✎'][0])}</span></div>`);
   $('.modal', m).classList.add('sagamodal');
-  $('h3', m).insertAdjacentHTML('beforeend', ' <button type="button" class="pencil" aria-label="Editar saga" title="Editar saga">' + ICONS['✎'][0] + '</button>');
-  const info = sagaInfo(key), done = info.closed, dropped = info.dropped;
-  $('.marksaga', m).insertAdjacentHTML('beforeend', `<button type="button" class="pencil sclose${done ? ' on' : ''}" aria-pressed="${done}" aria-label="Saga terminada" title="${done ? 'Desmarcar como terminada' : 'Marcar como terminada'}">✓</button><button type="button" class="pencil sdrop${dropped ? ' on' : ''}" aria-pressed="${dropped}" aria-label="Saga abandonada" title="${dropped ? 'Volver a seguirla' : 'Abandonar la saga'}">✕</button>`);
+  m.addEventListener('click', e => { if (e.target === m) m.close(); });
   const mark = (change, text) => { DB.put({ ...sagaRecord(name), ...change }); m.close(); toast(text); App.refresh(); setTimeout(() => showSaga(key)); };
   $('.sclose', m).onclick = () => mark(done ? { closed: 0 } : { closed: info.total, dropped: false }, done ? 'Ya no está marcada como terminada.' : info.read >= info.total ? 'Saga terminada 🎉' : 'Marcada: saldrá terminada cuando la leas entera.');
   $('.sdrop', m).onclick = () => mark({ dropped: !dropped }, dropped ? 'Vuelves a seguir la saga.' : 'Saga abandonada.');
-  $('.pencil', m).onclick = () => $('.modal', formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { required: true }], ['total', 'N.º libros', 'number']], { name, total: sagaTotal(name) || '' }, v => {
-    if (!v.name) { toast('Escribe el nombre de la saga.'); return false; }
-    const next = norm(v.name), other = next !== key && sagaBooks(next);
-    if (other?.length && !confirm(`Ya tienes la saga «${other[0].saga}». ¿Unir las dos?`)) return false;
-    const finalName = other?.length ? other[0].saga : v.name;
-    renameSaga(name, finalName, v.total);
-    m.close(); toast('Guardado'); setTimeout(() => showSaga(next));
-  })).classList.add('sagaedit');
+  $('.sedit', m).onclick = () => {
+    const edit = formModal('Editar saga', [['name', 'Nombre de la saga', 'text', { required: true }], ['total', 'N.º libros', 'number']], { name, total: sagaTotal(name) || '' }, v => {
+      if (!v.name) { toast('Escribe el nombre de la saga.'); return false; }
+      const next = norm(v.name), other = next !== key && sagaBooks(next);
+      if (other?.length && !askFirst(edit, 'merge-' + next, `Ya tienes la saga «${other[0].saga}».\n\n¿Unir las dos?`, { title: 'Unir sagas', yes: 'Unirlas', icon: '📚' })) return false;
+      const finalName = other?.length ? other[0].saga : v.name;
+      renameSaga(name, finalName, v.total);
+      m.close(); toast('Guardado'); setTimeout(() => showSaga(next));
+    });
+    $('.modal', edit).classList.add('sagaedit');
+  };
 }
 function renameSaga(old, name, total) {
   const key = norm(old), next = norm(name);
@@ -930,7 +993,7 @@ function manageList(key) {
         moveValue(key, x.to, v); toast(`Movido a ${TAXO[x.to][0]}`); draw();
       });
     }
-    if (rm && confirm(`¿Quitar «${rm.dataset.rm}» de todos los libros? Los libros no se borran.`)) { replaceValue(key, rm.dataset.rm, ''); draw(); App.refresh(); }
+    if (rm) { const value = rm.dataset.rm; ask(`¿Quitar «${value}» de todos los libros?\n\nLos libros no se borran.`, { yes: 'Quitar', danger: true, icon: '🗑' }).then(ok => { if (ok) { replaceValue(key, value, ''); draw(); App.refresh(); } }); }
   });
   draw();
 }
@@ -945,10 +1008,10 @@ function addToBooks(key, value, done) {
     e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);
     save.disabled = !chosen.size; save.textContent = chosen.size ? `Añadir a ${chosen.size} ${chosen.size === 1 ? 'libro' : 'libros'}` : 'Añadir';
   };
-  save.onclick = () => {
+  save.onclick = async () => {
     const picked = [...chosen].map(id => DB.get(id));
     const replaced = one ? picked.filter(w => w.settings?.length).length : 0;
-    if (replaced && !confirm(`${replaced} ${replaced === 1 ? 'libro ya tiene otra ambientación' : 'libros ya tienen otra ambientación'}. ¿La cambio por «${value}»?`)) return;
+    if (replaced && !await ask(`${replaced} ${replaced === 1 ? 'libro ya tiene otra ambientación' : 'libros ya tienen otra ambientación'}.\n\n¿La cambio por «${value}»?`, { title: 'Ambientación', yes: 'Cambiarla' })) return;
     picked.forEach(w => DB.put({ ...w, [key]: one ? [value] : [...(w[key] || []), value] }));
     m.close(); toast(`Añadido a ${picked.length} ${picked.length === 1 ? 'libro' : 'libros'}`); done(); App.refresh();
   };

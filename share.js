@@ -426,6 +426,35 @@ const Kinds = {
     };
   },
 
+  /* Un año de un club: portadas con el borde del color de su estado. */
+  club(key) {
+    const [id, year] = key.split('~'), c_ = DB.get(id), list = clubYearList(id, year);
+    const books = list.map(x => ({ w: DB.get(x.workId), month: MONTH_NAMES[+x.meeting.slice(5, 7) - 1], state: clubState(x).key }));
+    const COLORS = { done: '#5f9e78', already: '#5f9e78', late: '#d9a13f', unfinished: '#9a72c4', unread: '#cc627a', skip: '#aaa3ae', pending: '#ffffff', reading: '#6f8fd0' };
+    return {
+      title: 'Club ' + c_.name + ' ' + year, works: books.map(x => x.w), comment: true, empty: !books.length,
+      draw(c, s) {
+        const n = books.length, note = Art.note(c, s.comment), figures = clubFigures(list);
+        const max = n <= 2 ? 100 : n <= 4 ? 90 : n <= 9 ? 62 : n <= 16 ? 46 : 36;
+        Art.stack(c, [
+          Art.eyebrow(c, 'CLUB DE LECTURA'), Art.gap(4),
+          Art.line(c, c_.name, 22, { serif: true }),
+          Art.line(c, year, 13, { color: Art.MUTED }, 1), Art.gap(14),
+          Art.grid(c, books.map(x => ({
+            label: x.month + ' · ' + shortState(x.state),
+            draw: (cx, cy, cw, ch) => {
+              const edge = Math.max(2, cw / 18);
+              Art.box(c, cx, cy, cw, ch, cw / 9, COLORS[x.state]);
+              Art.cover(c, s.book(x.w), cx + edge, cy + edge, cw - edge * 2, ch - edge * 2, { r: cw / 12, alpha: x.state === 'skip' ? .55 : 1 });
+            }
+          })), max, note ? Math.max(90, 295 - note.h) : 295, 246, { labels: true }),
+          Art.gap(16), Art.figures(c, figures),
+          note ? Art.gap(12) : null, note
+        ]);
+      }
+    };
+  },
+
   /* Resumen del año: tres imágenes (cifras, favoritos y perfil lector). */
   year(y) {
     const done = finished().filter(r => (r.finish || '').startsWith(y)).sort(byFinish);
