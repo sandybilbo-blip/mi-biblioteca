@@ -187,14 +187,7 @@ const ACTIONS = {
   'lib-view': () => openViewOptions(),
   'lib-drop': key => { lib[key] = ''; App.refresh(); },
   'add-favs': () => addFavorites(),
-  tome: (id, el) => {
-    const w = DB.get(id), n = el.dataset.v, r = readingsOf(w).filter(x => x.status !== 'Leído').pop();
-    if (!r) return toast('Primero añade una lectura de este volumen.');
-    const vols = { ...r.vols };
-    if (vols[n]) delete vols[n]; else vols[n] = today();
-    DB.put({ ...r, vols }); App.refresh();
-    if (!r.vols?.[n] && volumesOf(w).every(v => vols[v])) askOmniEnd(r.id, today());
-  },
+  'rate-mode': (id, el) => { setRateMode(id, el.dataset.v); App.refresh(); },
   'archive-toggle': () => { store.set('archOpen', !store.get('archOpen', false)); App.refresh(); },
   'time-today': () => { reading_.year = today().slice(0, 4); reading_.month = today().slice(0, 7); App.refresh(); },
   'month-today': () => { diary.month = today().slice(0, 7); diary.day = ''; App.refresh(); },

@@ -19,7 +19,7 @@ const rawFinished = () => DB.all('reading').filter(r => r.status === 'Leído' &&
 const finished = () => DB.all('reading').flatMap(r => {
   const w = DB.get(r.workId); if (!w) return [];
   if (!volumesOf(w).length) return r.status === 'Leído' ? [r] : [];
-  return tomesDone(r, w).map(t => ({ ...r, status: 'Leído', finish: t.date, tome: t.n, rating: num(w.volRatings?.[t.n]) || num(r.rating) }));
+  return tomesDone(r, w).map(t => ({ ...r, status: 'Leído', finish: t.date, tome: t.n, rating: (byVolumes(w) && num(w.volRatings?.[t.n])) || num(r.rating) }));
 });
 /* Fechas del reto. Los objetivos antiguos guardaban año o mes. */
 function goalRange(g) {
@@ -474,31 +474,27 @@ const tabs = {
     const notes = DB.where('note', 'workId', w.id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     return `<div class="row">${btn('add-note', '＋ Cita o nota', w.id, 'primary')}</div><div class="section"></div>${notes.map(n => noteHTML(n)).join('') || '<p class="muted small">Todavía no hay anotaciones.</p>'}`;
   },
-  valoracion: w => `<div class="stack" data-work="${w.id}"><div><div class="small muted">Mi valoración general</div>${rateHTML('work', w.rating)}</div>
+  valoracion: w => `<div class="stack" data-work="${w.id}">${ratingBlock(w)}
     <div><div class="small muted">Huellas emocionales (elige las que quieras)</div><div class="chips">${uniq([...EMOTIONS, ...(w.emotions || [])]).map(x => `<button class="chip${(w.emotions || []).includes(x) ? ' on' : ''}" data-act="emotion" data-id="${w.id}" data-v="${x}">${x}</button>`).join('')}</div></div>
     <label class="small muted">Mi reseña<textarea data-text="review" data-id="${w.id}" rows="6">${esc(w.review)}</textarea></label>
     <label class="row small"><input type="checkbox" data-check="spoiler" data-id="${w.id}"${w.spoiler ? ' checked' : ''}> Mi reseña contiene spoilers</label>
     <label class="small muted">Notas personales<textarea data-text="note" data-id="${w.id}" rows="4">${esc(w.note)}</textarea></label>
     <p class="tiny muted">Los textos se guardan solos al salir del recuadro. La valoración se rellena sola con tu primera lectura; aquí puedes cambiarla.</p></div>`
 };
-/* Los libros que trae un recopilatorio: cuáles has terminado y su nota, si quieres ponerla. */
-function omniPanel(w) {
-  const vols = volumesOf(w); if (!vols.length) return '';
-  const reads = readingsOf(w), done = new Map(reads.flatMap(r => tomesDone(r, w).map(t => [t.n, t.date])));
-  const open = reads.filter(r => r.status !== 'Leído').pop();
-  return `<div class="panel omnibox" data-work="${w.id}"><b>📚 Este volumen contiene</b>${vols.map(n => {
-    const got = done.has(n), mine = open?.vols?.[n];
-    const mark = got && !mine ? `<span class="chip on">✓ ${done.get(n) ? fdate(done.get(n)) : 'Leído'}</span>`
-      : `<button type="button" class="chip${got ? ' on' : ''}" data-act="tome" data-id="${w.id}" data-v="${n}" aria-pressed="${got}">${got ? '✓ ' + fdate(done.get(n)) : 'Marcar leído'}</button>`;
-    return `<div class="tomerow"><b>#${n}</b>${mark}${rateHTML('vol:' + n, w.volRatings?.[n])}</div>`;
-  }).join('')}<p class="tiny muted">La nota de cada libro es opcional. Sin nota general, el volumen muestra la media.</p></div>`;
+/* La valoración: una fila para la obra o, en un recopilatorio, una por libro. */
+function ratingBlock(w) {
+  const vols = volumesOf(w), each = byVolumes(w);
+  const modes = vols.length ? `<div class="chips ratemode">${[['work', 'Obra'], ['vols', 'Volúmenes']].map(([v, t]) => `<button type="button" class="chip${(v === 'vols') === each ? ' on fchip' : ' fchip'}" data-act="rate-mode" data-id="${w.id}" data-v="${v}" aria-pressed="${(v === 'vols') === each}">${t}</button>`).join('')}</div>` : '';
+  return `<div><div class="small muted">${vols.length ? 'Valorar' : 'Mi valoración general'}</div>${modes}${each
+    ? vols.map(n => `<div class="tomerow"><b>#${n}</b>${rateHTML('vol:' + n, w.volRatings?.[n])}</div>`).join('') + (num(w.rating) ? `<p class="tiny muted">Media del volumen: ★ ${String(num(w.rating)).replace('.', ',')}</p>` : '')
+    : rateHTML('work', w.rating)}</div>`;
 }
 V.libro = (id, tab = 'info') => {
   const w = DB.get(id);
   if (!w) return empty('Este libro ya no está', '', '<a class="btn" href="#/biblioteca">Volver a la biblioteca</a>');
   if (tab === 'lecturas') tab = 'ediciones';
   if (!tabs[tab]) tab = 'info';
-  return `<a class="small" href="#/biblioteca">← Biblioteca</a><div class="head section">${workCover(w)}<div style="min-width:0;flex:1"><div class="between headtop"><div class="eyebrow">Ficha del libro</div>${btn('edit-work', '✎', w.id, 'small round')}</div><h2>${esc(w.title)}</h2><div>${(w.authors || []).map(a => `<a href="#/autores/${encodeURIComponent(a)}">${esc(a)}</a>`).join(', ') || 'Autor desconocido'}</div>${w.saga ? `<button type="button" class="sagalink" data-act="saga" data-id="${esc(norm(w.saga))}">${esc(w.saga)}${numberLabel(w) ? ' ' + esc(numberLabel(w)) : ''}</button>` : ''}<div class="ratefav">${stars(w.rating)}<button type="button" class="heart${w.favorite ? ' on' : ''}" data-act="favorite" data-id="${w.id}" aria-pressed="${!!w.favorite}" aria-label="${w.favorite ? 'Quitar de favoritos' : 'Marcar como favorito'}">${w.favorite ? '♥' : '♡'}</button></div><div class="chips statusrow"><span class="chip on">${statusOf(w)}</span>${discardBtn(w)}${isWish(w) ? '<span class="chip">En lista de deseos</span>' : ''}${statusOf(w) === 'Leyendo' ? shareBtn('reading', readingsOf(w).filter(r => r.status === 'Leyendo').pop().id) : readingsOf(w).some(r => r.status === 'Leído') ? shareBtn('finished', readingsOf(w).filter(r => r.status === 'Leído').sort(byFinish).pop().id) : ''}</div>${ownButtons(w)}</div></div>${collabPanel(w)}${omniPanel(w)}
+  return `<a class="small" href="#/biblioteca">← Biblioteca</a><div class="head section">${workCover(w)}<div style="min-width:0;flex:1"><div class="between headtop"><div class="eyebrow">Ficha del libro</div>${btn('edit-work', '✎', w.id, 'small round')}</div><h2>${esc(w.title)}</h2><div>${(w.authors || []).map(a => `<a href="#/autores/${encodeURIComponent(a)}">${esc(a)}</a>`).join(', ') || 'Autor desconocido'}</div>${w.saga ? `<button type="button" class="sagalink" data-act="saga" data-id="${esc(norm(w.saga))}">${esc(w.saga)}${numberLabel(w) ? ' ' + esc(numberLabel(w)) : ''}</button>` : ''}<div class="ratefav">${stars(w.rating)}<button type="button" class="heart${w.favorite ? ' on' : ''}" data-act="favorite" data-id="${w.id}" aria-pressed="${!!w.favorite}" aria-label="${w.favorite ? 'Quitar de favoritos' : 'Marcar como favorito'}">${w.favorite ? '♥' : '♡'}</button></div><div class="chips statusrow"><span class="chip on">${statusOf(w)}</span>${discardBtn(w)}${isWish(w) ? '<span class="chip">En lista de deseos</span>' : ''}${statusOf(w) === 'Leyendo' ? shareBtn('reading', readingsOf(w).filter(r => r.status === 'Leyendo').pop().id) : readingsOf(w).some(r => r.status === 'Leído') ? shareBtn('finished', readingsOf(w).filter(r => r.status === 'Leído').sort(byFinish).pop().id) : ''}</div>${ownButtons(w)}</div></div>${collabPanel(w)}
   <div class="tabs">${TABS.map(([k, t]) => `<a class="${k === tab ? 'on' : ''}" href="#/libro/${w.id}/${k}" data-replace>${t}</a>`).join('')}</div>${tabs[tab](w)}`;
 };
 
@@ -866,7 +862,7 @@ function settingsView() {
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
   ${drivePanel()}
-  <p class="tiny muted">Mi biblioteca · versión 11.19</p>
+  <p class="tiny muted">Mi biblioteca · versión 11.20</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Orden de las pantallas</h3><p class="small muted">Sube, baja u oculta las secciones.</p><div class="row">${btn('organize', 'Organizar Inicio', 'home')}${btn('organize', 'Organizar Perfil', 'profile')}</div></div>
   <div class="panel"><h3>Nombres y etiquetas</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${[...Object.entries(TAXO), ...Object.entries(EDTAXO)].map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>

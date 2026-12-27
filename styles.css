@@ -845,7 +845,6 @@ button.gc{cursor:pointer}
 /* v11.19 */
 .ratefav{display:flex;align-items:center;gap:8px;min-height:30px}
 .heart{border:0;background:none;padding:0 4px;font-size:25px;line-height:1;color:#b9a9cc;cursor:pointer}.heart.on{color:#d9679b}
-.omnibox{margin-bottom:18px;background:linear-gradient(165deg,#efe6fc,#fbe7f1);border:0}
 .tomerow{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;background:#ffffffb3;border-radius:14px;padding:7px 11px;margin-top:8px}.tomerow>b{min-width:28px}.tomerow .rate{margin-left:auto}
 .tomefield .chips{margin-top:5px}.tomechips .chip.on,.fchip.on{background:#8062a4;border-color:#8062a4;color:#fff}
 .libsearch input{border-radius:16px}
@@ -860,4 +859,8 @@ button.gc{cursor:pointer}
 .factions{margin-top:16px}
 .favpick{max-height:48vh;overflow-y:auto;margin-top:10px}
 button.tile{text-align:left;font:inherit;color:inherit;cursor:pointer}
+
+/* v11.20 */
+.ratemode{margin:5px 0 4px}
+.favchoose summary{cursor:pointer;font-weight:600;color:#5e4474;padding:4px 0}.favchoose .favpick{max-height:36vh}
 *{font-variant-numeric:lining-nums!important}

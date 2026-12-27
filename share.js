@@ -429,7 +429,7 @@ const Kinds = {
   /* Un año de un club: portadas con el borde del color de su estado. */
   club(key) {
     const [id, year] = key.split('~'), c_ = DB.get(id), list = clubYearList(id, year);
-    const books = list.map(x => ({ w: DB.get(x.workId), month: MONTH_NAMES[+x.meeting.slice(5, 7) - 1], state: clubState(x).key }));
+    const books = list.map(x => ({ w: DB.get(x.workId), month: MONTH_NAMES[+clubMonthOf(x).slice(5) - 1], state: clubState(x).key }));
     const COLORS = { done: '#5f9e78', already: '#5f9e78', late: '#d9a13f', unfinished: '#9a72c4', unread: '#cc627a', skip: '#aaa3ae', pending: '#ffffff', reading: '#6f8fd0' };
     return {
       title: 'Club ' + c_.name + ' ' + year, works: books.map(x => x.w), comment: true, empty: !books.length,
@@ -471,7 +471,7 @@ const Kinds = {
     for (const d of uniq(sessions.map(x => x.date)).sort()) { const t = Date.parse(d) / 864e5; run = t - prev === 1 ? run + 1 : 1; prev = t; best = Math.max(best, run); }
     const tally = (key, off) => Object.entries(works.reduce((a, w) => { if (!(key !== 'emotions' && hiddenWork(w, off))) (w[key] || []).forEach(v => { if (key === 'emotions' || !hiddenValue(key, v, off)) a[v] = (a[v] || 0) + 1; }); return a; }, {})).sort((a, b) => b[1] - a[1]);
     return {
-      title: 'Resumen de ' + y, works, year: true, empty: !done.length, ranked,
+      title: 'Resumen de ' + y, works, year: true, yearId: y, champion, readingFor, empty: !done.length, ranked,
       values: ['genres', 'tags', 'authors'].flatMap(k => tally(k).slice(0, 4).map(([v]) => [k, v])),
       draw(c, s) {
         const header = (eyebrow, size = 28) => [Art.eyebrow(c, eyebrow), Art.line(c, y, size, { serif: true }, 1)];
@@ -494,8 +494,7 @@ const Kinds = {
         }
         if (s.page === 2) {
           const visible = ranked.filter(w => !hiddenWork(w, s.off));
-          const top = visible.find(w => w.id === s.best) || visible[0];
-          const others = visible.filter(w => w !== top).slice(0, 4);
+          const { top, others } = yearPicks(y, visible, readingFor, champion, s.best);
           if (!top) return Art.stack(c, [...header('MIS FAVORITOS'), Art.gap(20), Art.line(c, 'Sin libros para mostrar', 13, { color: Art.MUTED })]);
           const rating = ratingOf(top, readingFor(top));
           return Art.stack(c, [
@@ -513,11 +512,9 @@ const Kinds = {
         const kinds = top3(Object.entries(done.reduce((a, r) => { const w = DB.get(r.workId); if (!hiddenWork(w, s.off)) { const k = readingKind(w); a[k] = (a[k] || 0) + 1; } return a; }, {})).sort((a, b) => b[1] - a[1]));
         const ring = (x, top, label, parts) => {
           panel(x, top, 117, 128, label);
-          Art.donut(c, parts, x + 58.5, top + 50, 24, 11);
-          parts.forEach(([name, , color, pct], i) => {
-            Art.box(c, x + 9, top + 89 + i * 12, 6, 6, 3, color);
-            Art.write(c, Art.wrap(c, `${name} ${pct} %`, 92, 8.5, {}, 1)[0], x + 19, top + 92 + i * 12, 8.5, { align: 'left', color: Art.MUTED });
-          });
+          const cx = x + 58.5, cy = top + 67;
+          Art.donut(c, parts, cx, cy, 20, 11);
+          arrows(c, parts, x, top, cx, cy);
         };
         const tropes = tally('tags', s.off).slice(0, 3), author = tally('authors', s.off)[0], huella = tally('emotions', s.off)[0];
         const books = author ? works.filter(w => (w.authors || []).includes(author[0]) && !hiddenWork(w, s.off)) : [];
@@ -558,6 +555,43 @@ const Kinds = {
   }
 };
 
+/* Etiquetas de un anillo en las esquinas de su caja, unidas con una línea a su porción. */
+function arrows(c, parts, x, top, cx, cy) {
+  const total = parts.reduce((a, p) => a + p[1], 0) || 1;
+  // Esquinas: ángulo desde arriba, en el sentido del reloj.
+  const corners = [{ a: 50, dx: 87, high: true }, { a: 130, dx: 87 }, { a: 230, dx: 30 }, { a: 310, dx: 30, high: true }];
+  const far = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  let start = 0;
+  parts.forEach(([name, v, , pct]) => {
+    const mid = (start + v / total / 2) * 360; start += v / total;
+    const spot = corners.filter(k => !k.used).sort((p, q) => far(p.a, mid) - far(q.a, mid))[0];
+    spot.used = true;
+    const at = r => [cx + r * Math.sin(mid * Math.PI / 180), cy - r * Math.cos(mid * Math.PI / 180)];
+    const lx = x + spot.dx;
+    c.beginPath(); c.moveTo(...at(26)); c.lineTo(...at(31)); c.lineTo(lx, top + (spot.high ? 40 : 98));
+    c.lineWidth = .7; c.strokeStyle = '#9a89ad'; c.stroke();
+    Art.write(c, Art.wrap(c, name, 56, 8.5, {}, 1)[0], lx, top + (spot.high ? 25 : 106), 8.5);
+    Art.write(c, pct + ' %', lx, top + (spot.high ? 35 : 117), 8, { color: Art.MUTED });
+  });
+}
+
+/* ---------- favoritos del año a elegir ---------- */
+const favKey = y => 'pref-favimg-' + y;
+/* El libro del año es el de tu Vida lectora; los otros cuatro, los que elijas entre tus cinco estrellas. */
+function yearPicks(y, visible, readingFor, champion, best) {
+  const top = visible.find(w => w.id === (champion || best)) || visible[0];
+  const rest = visible.filter(w => w !== top);
+  const fives = rest.filter(w => ratingOf(w, readingFor(w)) >= 5);
+  const saved = DB.get(favKey(y))?.picks || [];
+  let others = saved.map(id => fives.find(w => w.id === id)).filter(Boolean).slice(0, 4);
+  if (!others.length) others = fives.slice(0, 4);
+  // Si uno de los elegidos ha pasado a ser el libro del año, entra otro en su hueco.
+  else if (top && saved.includes(top.id)) others = [...others, ...fives.filter(w => !others.includes(w))].slice(0, 4);
+  // Con menos de cuatro cinco estrellas, los huecos son para los siguientes mejor valorados.
+  if (fives.length < 4) others = [...others, ...rest.filter(w => !others.includes(w))].slice(0, 4);
+  return { top, fives, others };
+}
+
 /* ---------- ventana con vista previa ---------- */
 const HIDE_LABEL = { authors: 'Autor/a', sagas: 'Saga', genres: 'Género', tags: 'Trope', settings: 'Ambientación' };
 function shareImage(kind, id) {
@@ -571,7 +605,8 @@ function shareImage(kind, id) {
   const controls = [
     active.length > 1 ? `<label>¿Sobre qué lectura?<select data-reading>${active.map(r => `<option value="${r.id}"${r.id === id ? ' selected' : ''}>${esc(DB.get(r.workId).title)}</option>`).join('')}</select></label>` : '',
     spec.year ? `<div class="chips pages">${[[1, 'Cifras'], [2, 'Favoritos'], [3, 'Perfil lector']].map(([n, t]) => `<button type="button" class="chip${n === 1 ? ' on' : ''}" data-page="${n}">${n} · ${t}</button>`).join('')}</div>
-      <label data-best hidden>Libro del año<select>${spec.ranked.filter(w => !hiddenWork(w)).slice(0, 15).map(w => `<option value="${w.id}">${esc(w.title)}</option>`).join('')}</select></label>` : '',
+      ${spec.champion && !hiddenWork(DB.get(spec.champion)) ? '<p class="small muted" data-best hidden>👑 El libro del año es el ganador de tu Vida lectora.</p>' : `<label data-best hidden>Libro del año<select>${spec.ranked.filter(w => !hiddenWork(w)).slice(0, 15).map(w => `<option value="${w.id}">${esc(w.title)}</option>`).join('')}</select></label>`}
+      <div data-favs hidden></div>` : '',
     spec.comment ? `<label>Tu comentario (opcional) · <span data-count>0</span>/500<textarea rows="3" maxlength="500" placeholder="Qué te está pareciendo, tu opinión…"></textarea></label>` : ''
   ].join('');
   const m = modal('Crear imagen', `<div class="shareform">${controls}</div><canvas width="1080" height="1920" role="img" aria-label="Vista previa de la imagen"></canvas><p class="tiny muted" data-status aria-live="polite">Preparando…</p><details class="sharehide"><summary>Elegir qué sale</summary><div></div></details><div class="actions">${navigator.canShare ? '<button type="button" class="btn" data-send>Compartir</button>' : ''}<button type="button" class="btn primary" data-download>⬇ Descargar</button></div>`);
@@ -598,10 +633,23 @@ function shareImage(kind, id) {
     const values = (spec.values || []).filter(([k, v]) => !hiddenValue(k, v)).map(([k, v]) => [k + ':' + norm(v), `${HIDE_LABEL[k] || ''}: ${v}`]);
     $('.sharehide > div', m).innerHTML = [...values, ...books].map(([k, t]) => `<label class="row small"><input type="checkbox" data-key="${esc(k)}"${state.off.has(k) ? '' : ' checked'}> ${esc(t)}</label>`).join('') || '<p class="small muted">Nada que elegir.</p>';
   };
+  const favPicker = () => {
+    const box = $('[data-favs]', m); if (!box) return;
+    box.hidden = state.page !== 2;
+    const visible = spec.ranked.filter(w => !hiddenWork(w, state.off));
+    const { fives, others } = yearPicks(spec.yearId, visible, spec.readingFor, spec.champion, state.best);
+    const open = $('details', box)?.open;
+    box.innerHTML = fives.length > 4 ? `<details class="favchoose"${open ? ' open' : ''}><summary>Elegir mis favoritos · ${others.length} de 4</summary><p class="tiny muted">Tus libros de 5 estrellas del año. Quita uno para poner otro.</p><div class="covergrid favpick">${fives.map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" data-fav="${esc(w.id)}" aria-label="${esc(w.title)}"${others.includes(w) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small></label>`).join('')}</div></details>` : '';
+  };
   m.addEventListener('change', e => {
-    if (e.target.matches('[data-key]')) { e.target.checked ? state.off.delete(e.target.dataset.key) : state.off.add(e.target.dataset.key); refresh(); }
+    if (e.target.matches('[data-fav]')) {
+      const picks = $$('[data-fav]', m).filter(x => x.checked).map(x => x.dataset.fav);
+      if (picks.length > 4) { e.target.checked = false; return toast('Ya tienes 4. Quita uno para elegir otro.'); }
+      DB.put({ id: favKey(spec.yearId), type: 'pref', picks }); favPicker(); return refresh();
+    }
+    if (e.target.matches('[data-key]')) { e.target.checked ? state.off.delete(e.target.dataset.key) : state.off.add(e.target.dataset.key); favPicker(); refresh(); }
     if (e.target.matches('[data-reading]')) { id = e.target.value; spec = Kinds.reading(id); state.off.clear(); choices(); refresh(); }
-    if (e.target.matches('[data-best] select')) { state.best = e.target.value; refresh(); }
+    if (e.target.matches('[data-best] select')) { state.best = e.target.value; favPicker(); refresh(); }
   });
   let wait;
   m.addEventListener('input', e => {
@@ -615,7 +663,7 @@ function shareImage(kind, id) {
       state.page = +page.dataset.page;
       $$('[data-page]', m).forEach(b => b.classList.toggle('on', b === page));
       $('[data-best]', m).hidden = state.page !== 2;
-      return refresh();
+      favPicker(); return refresh();
     }
     const send = e.target.closest('[data-send]'), down = e.target.closest('[data-download]');
     if (!send && !down) return;

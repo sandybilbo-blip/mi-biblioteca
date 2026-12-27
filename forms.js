@@ -614,15 +614,19 @@ async function askOmniEnd(id, date) {
   DB.put({ ...r, status: 'Leído', finish: date });
   App.refresh(); celebrate(id);
 }
-/* Nota de un tomo. Si no hay nota general puesta a mano, el volumen lleva la media. */
+/* Un recopilatorio se puede valorar como obra o libro a libro. */
+const byVolumes = w => volumesOf(w).length > 0 && (w.rateMode ? w.rateMode === 'vols' : Object.keys(w.volRatings || {}).length > 0);
+const volumesAverage = ratings => { const n = Object.values(ratings || {}).map(num); return n.length ? Math.round(n.reduce((a, b) => a + b, 0) / n.length * 2) / 2 : 0; };
+function setRateMode(id, mode) {
+  const w = DB.get(id);
+  DB.put({ ...w, rateMode: mode, ...(mode === 'vols' && volumesAverage(w.volRatings) ? { rating: volumesAverage(w.volRatings), ratingCleared: false } : {}) });
+}
+/* Nota de un tomo: la del volumen es la media. */
 function rateTome(id, n, value) {
   const w = DB.get(id), volRatings = { ...w.volRatings };
   if (value) volRatings[n] = value; else delete volRatings[n];
-  const next = { ...w, volRatings }, notes = Object.values(volRatings).map(num);
-  if (!num(w.rating) || num(w.rating) === num(w.ratingAvg)) {
-    next.ratingAvg = next.rating = notes.length ? Math.round(notes.reduce((a, b) => a + b, 0) / notes.length * 2) / 2 : 0;
-  }
-  DB.put(next);
+  const rating = volumesAverage(volRatings);
+  DB.put({ ...w, volRatings, rateMode: 'vols', rating, ratingCleared: !rating });
 }
 function sameDaySession(id) {
   const r = DB.get(id); if (!r) return;
@@ -640,7 +644,7 @@ function rateReading(readingId, previous) {
   if (w) askSagaEnd(readingId);
   if (!w || !rating || rating === previous) return;
   const current = num(w.rating);
-  if (current === rating) return;
+  if (current === rating || byVolumes(w) && current) return;
   const reread = readingsOf(w).some(x => x.id !== r.id && (x.status === 'Leído' || num(x.rating)));
   const apply = () => DB.put({ ...DB.get(w.id), rating, ratingCleared: false });
   if (!current || !reread) return apply();
@@ -748,11 +752,8 @@ function addSession(w, preset = {}) {
       else DB.remove(first0.id);
     }
     DB.put(session);
-    const marked = $$('[data-tome]', m).filter(c => c.classList.contains('on')).map(c => c.dataset.tome);
-    if (vols.length && !done) {
-      const current = DB.get(reading.id), old = current.vols || {};
-      DB.put({ ...current, vols: Object.fromEntries(marked.map(n => [n, old[n] || v.date])) });
-    }
+    const marked = vols.length && !done ? tomeBox.marked() : [];
+    if (vols.length && !done) saveTomes(reading.id, marked, v.date);
     if (recalcReading(reading.id, num(reading.current)).finishedNow) setTimeout(() => celebrate(reading.id));
     else { toast('Sesión guardada'); if (vols.length && marked.length === vols.length && !done) setTimeout(() => askOmniEnd(reading.id, v.date), 200); }
   });
@@ -765,16 +766,10 @@ function addSession(w, preset = {}) {
   };
   const fit = () => { sync(); m.querySelector('[name=minutes]').closest('label').hidden = !audio(); };
   editionSelect.onchange = fit;
-  const vols = volumesOf(w), tomeBox = document.createElement('div');
-  const tomes = () => {
-    const r = DB.get(select.value);
-    tomeBox.innerHTML = `<div class="small muted">¿Has terminado algún libro?</div><div class="chips tomechips">${vols.map(n => `<button type="button" class="chip${r?.vols?.[n] ? ' on' : ''}" data-tome="${n}" aria-pressed="${!!r?.vols?.[n]}">#${n}</button>`).join('')}</div>`;
-    tomeBox.hidden = r?.status === 'Leído';
-  };
+  const vols = volumesOf(w), tomeBox = vols.length && tomeField(vols);
+  const tomes = () => { const r = DB.get(select.value); tomeBox.fill(r?.vols); tomeBox.hidden = r?.status === 'Leído'; };
   if (vols.length) {
-    tomeBox.className = 'full tomefield';
     m.querySelector('[name=note]').closest('label').before(tomeBox);
-    tomeBox.onclick = e => { const c = e.target.closest('[data-tome]'); if (c) c.setAttribute('aria-pressed', c.classList.toggle('on')); };
     select.addEventListener('change', tomes); tomes();
   }
   select.onchange = () => { fit(); const r = DB.get(select.value); if (r?.status === 'Leído' && r.finish) m.querySelector('[name=date]').value = r.finish; };
@@ -790,6 +785,20 @@ function optionalNote(m) {
   label.hidden = true; label.before(add);
   add.onclick = () => { add.remove(); label.hidden = false; box.focus(); };
 }
+/* Botones «#1 #2…» para dar por terminado un libro del recopilatorio. */
+function tomeField(vols) {
+  const box = document.createElement('div');
+  box.className = 'full tomefield';
+  box.fill = old => box.innerHTML = `<div class="small muted">¿Has terminado algún libro?</div><div class="chips tomechips">${vols.map(n => `<button type="button" class="chip${old?.[n] ? ' on' : ''}" data-tome="${n}" aria-pressed="${!!old?.[n]}">#${n}</button>`).join('')}</div>`;
+  box.marked = () => $$('[data-tome].on', box).map(c => c.dataset.tome);
+  box.onclick = e => { const c = e.target.closest('[data-tome]'); if (c) c.setAttribute('aria-pressed', c.classList.toggle('on')); };
+  return box;
+}
+function saveTomes(readingId, marked, date) {
+  const r = DB.get(readingId), old = r.vols || {};
+  // put() mezcla con lo guardado, pero «vols» se sustituye entero: así también se desmarca.
+  DB.put({ ...r, vols: Object.fromEntries(marked.map(n => [n, old[n] || date])) });
+}
 function editSession(s) {
   const reading = DB.get(s.readingId), audio = isAudio(DB.get(reading?.editionId) || reading?.snapshot);
   const m = formModal('Editar sesión', [
@@ -803,8 +812,13 @@ function editSession(s) {
     // put() mezcla con lo guardado, así que si se borra la posición hay que quitarla antes.
     if (v.to === '') DB.map.set(s.id, { ...DB.map.get(s.id), to: undefined, fromPct: undefined, toPct: undefined });
     DB.put(next);
+    const marked = tomeBox && tomeBox.marked(), had = Object.keys(reading.vols || {}).length;
+    if (tomeBox) saveTomes(s.readingId, marked, v.date);
     if (recalcReading(s.readingId, num(s.from)).finishedNow) setTimeout(() => celebrate(s.readingId));
+    else if (tomeBox && marked.length === vols.length && had < vols.length) setTimeout(() => askOmniEnd(s.readingId, v.date), 200);
   });
+  const vols = reading && reading.status !== 'Leído' ? volumesOf(DB.get(s.workId)) : [], tomeBox = vols.length && tomeField(vols);
+  if (tomeBox) { tomeBox.fill(reading.vols); m.querySelector('[name=note]').closest('label').before(tomeBox); }
   if (!audio) m.querySelector('[name=minutes]').closest('label').hidden = true;
   optionalNote(m);
 }
