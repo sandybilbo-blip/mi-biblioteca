@@ -71,6 +71,24 @@ document.addEventListener('paste', e => {
   input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
+/* «Tu año, día a día» y la fila de favoritos no muestran barra: con ratón se arrastran. */
+(() => {
+  let drag = null, moved = false;
+  document.addEventListener('pointerdown', e => {
+    const box = e.pointerType === 'mouse' && e.button === 0 && e.target.closest?.('.heatscroll, .favrow');
+    moved = false; drag = box ? { box, x: e.clientX, left: box.scrollLeft } : null;
+  });
+  document.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 4) moved = true;
+    if (moved) drag.box.scrollLeft = drag.left - dx;
+  });
+  document.addEventListener('pointerup', () => drag = null);
+  document.addEventListener('dragstart', e => { if (e.target.closest?.('.favrow')) e.preventDefault(); });
+  document.addEventListener('click', e => { if (moved) { moved = false; e.preventDefault(); e.stopPropagation(); } }, true);
+})();
+
 /* En el móvil, las ventanas se cierran deslizando hacia abajo. */
 (() => {
   let drag = null;

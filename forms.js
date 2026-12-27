@@ -94,7 +94,7 @@ function collabAuto(c) {
 }
 /* Con una de las dos reseñas publicada, la colaboración está completada. */
 function collabState(c) {
-  if (c.collabIg || c.collabBlog) return 'Completada';
+  if (c.collabIg || c.collabBlog || c.collabDone) return 'Completada';
   if (c.collabCancel || collabAuto(c)) return 'Cancelada';
   const read = DB.where('reading', 'workId', c.workId).map(r => r.status);
   return read.includes('Leído') ? 'Falta reseña' : read.includes('Leyendo') ? 'Leyendo' : 'Por leer';
@@ -124,6 +124,13 @@ function migrateCollab() {
   }
   for (const c of DB.all('copy').filter(c => c.state === 'Cedido')) DB.put({ ...c, state: 'Colaboración', collab: true });
   migratePlatform();
+  dropOldEmotion();
+}
+/* Huella retirada: se quita de los libros que la tenían. Con updatedAt + 1 no pisa cambios más nuevos de otro dispositivo. */
+function dropOldEmotion() {
+  const old = x => x.includes('Me ha dejado en paz');
+  const changed = DB.all('work').filter(w => (w.emotions || []).some(old)).map(w => ({ ...w, emotions: w.emotions.filter(x => !old(x)), updatedAt: (w.updatedAt || 0) + 1, dirty: 1 }));
+  if (changed.length) DB.write(changed);
 }
 /* La plataforma escrita en una edición digital pasa a sus ejemplares (los de colaboración no la llevan). */
 function migratePlatform() {
@@ -520,6 +527,7 @@ const showPhoto = src => modal('Foto', `<img src="${esc(src)}" alt="Foto del eje
 
 /* ---------- lecturas, sesiones y notas ---------- */
 const editionOptions = w => [...editionsOf(w).map(e => [e.id, editionLabel(e)]), ['', 'Sin indicar']];
+const inProgress = status => status === 'Leyendo' || status === 'En pausa';
 function editReading(w, r) {
   const fields = [
     ['editionId', 'Edición utilizada', 'select', { full: true, options: editionOptions(w) }],
@@ -534,6 +542,7 @@ function editReading(w, r) {
     const e = DB.get(v.editionId);
     const { sameDay, ...values } = v;
     const next = { ...r, ...values, type: 'reading', workId: w.id, snapshot: e ? snapshot(e) : r?.snapshot || null };
+    if (inProgress(next.status)) next.finish = '';
     const justFinished = next.status !== 'Leído' && r?.status !== 'Leído' && reachedEnd(next, next.current);
     if (justFinished) next.status = 'Leído';
     if (next.status === 'Leído' && !next.finish && (justFinished || (r && r.status !== 'Leído'))) next.finish = today();
@@ -547,6 +556,22 @@ function editReading(w, r) {
     else rateReading(saved.id, num(r?.rating));
   });
   linkSameDay(m.querySelector('form'));
+  // Mientras se está leyendo no hay fecha de fin, valoración ni impresiones.
+  const wrap = n => m.querySelector(`[name="${n}"]`).closest('label, .field'), status = m.querySelector('[name=status]');
+  const review = m.querySelector('[name=review]'), rate = m.querySelector('[data-rate=rating]').parentElement;
+  let add = null, open = !!review.value;
+  if (!open) {
+    add = document.createElement('button'); add.type = 'button'; add.className = 'addreview full'; add.textContent = '✎ Añadir impresiones';
+    wrap('review').before(add);
+    add.onclick = () => { open = true; fit(); review.focus(); };
+  }
+  const fit = () => {
+    const busy = inProgress(status.value);
+    wrap('finish').hidden = wrap('sameDay').hidden = rate.hidden = busy;
+    wrap('review').hidden = busy || !open;
+    if (add) add.hidden = busy || open;
+  };
+  status.addEventListener('change', fit); fit();
   if (!r) m.querySelector('[name=editionId]').onchange = e => m.querySelector('[name=unit]').value = unitFor(DB.get(e.target.value));
 }
 /* Si empieza y termina el mismo día, apunta sola la sesión con todo el libro. */
@@ -934,10 +959,19 @@ function pickBooks(col) {
   draw('');
 }
 const CHALLENGE_KINDS = [['genres', 'Género'], ['tags', 'Trope'], ['settings', 'Ambientación']];
-function editGoal(g) {
-  const type = g?.type_ || 'count', [start, end] = g ? goalRange(g) : [today().slice(0, 4) + '-01-01', today().slice(0, 4) + '-12-31'];
-  const chosen = new Set(g?.bookIds || []);
-  const itemsOf = k => (g?.items || []).filter(i => i.kind === k).map(i => i.value).join(', ');
+/* Un reto nuevo a partir de uno pasado, con las fechas puestas al día. */
+function repeatGoal(old) {
+  const [start, end] = goalRange(old), day = d => new Date(d + 'T12:00');
+  const wholeYear = start.slice(5) === '01-01' && end.slice(5) === '12-31', year = today().slice(0, 4);
+  let from = year + '-01-01', to = year + '-12-31';
+  if (!wholeYear || end.slice(0, 4) >= year) { from = today(); const d = day(from); d.setDate(d.getDate() + Math.round((day(end) - day(start)) / 864e5)); to = today(d); }
+  const { name, type_, metric, target, field, value, per, items, bookIds } = old;
+  editGoal(null, { name, type_: type_ || 'count', metric: metric || 'books', target, field, value, per, items, bookIds, start: from, end: to });
+}
+function editGoal(g, base) {
+  const from = g || base, type = from?.type_ || 'count', [start, end] = from ? goalRange(from) : [today().slice(0, 4) + '-01-01', today().slice(0, 4) + '-12-31'];
+  const chosen = new Set((from?.bookIds || []).filter(id => DB.get(id)));
+  const itemsOf = k => (from?.items || []).filter(i => i.kind === k).map(i => i.value).join(', ');
   const fields = [
     ['name', 'Nombre del reto', 'text', { required: true, full: true }],
     ['type_', 'Tipo de reto', 'select', { full: true, options: [['count', 'Cantidad de libros o páginas'], ['books', 'Libros elegidos'], ['tags', 'Géneros, tropes o ambientación']] }],
@@ -948,8 +982,8 @@ function editGoal(g) {
     ...CHALLENGE_KINDS.map(([k, t]) => ['g_' + k, k === 'settings' ? 'Ambientaciones' : t + 's', 'picker', { suggest: allOf('work', k) }]),
     ['per', 'Libros por cada casilla', 'number']
   ];
-  const values = { metric: 'books', per: 1, ...g, type_: type, start, end, g_genres: itemsOf('genres'), g_tags: itemsOf('tags'), g_settings: itemsOf('settings') };
-  const m = formModal(g ? 'Editar reto' : 'Nuevo reto', fields, values, v => {
+  const values = { metric: 'books', per: 1, ...from, type_: type, start, end, g_genres: itemsOf('genres'), g_tags: itemsOf('tags'), g_settings: itemsOf('settings') };
+  const m = formModal(g ? 'Editar reto' : base ? 'Repetir reto' : 'Nuevo reto', fields, values, v => {
     if (!v.start || !v.end || v.end < v.start) { toast('Revisa las fechas de inicio y fin.'); return false; }
     const items = CHALLENGE_KINDS.flatMap(([k]) => list(v['g_' + k]).map(value => ({ kind: k, value })));
     if (v.type_ === 'count' && !num(v.target)) { toast('Indica la meta.'); return false; }
@@ -978,6 +1012,17 @@ function editGoal(g) {
     box.hidden = t !== 'books';
   };
   el('type_').addEventListener('change', toggle); toggle();
+}
+
+/* Qué géneros cuentan en «Géneros más leídos»; los libros no cambian. */
+function pickGenres() {
+  const off = new Set(hiddenGenres()), all = uniq(allOf('work', 'genres')).sort((a, b) => a.localeCompare(b, 'es'));
+  const m = modal('Géneros que cuentan', `<p class="small muted">Desmarca los que no quieras ver en la gráfica. Tus libros no cambian.</p><div class="chips genrepick">${all.map(g => `<button type="button" class="chip${off.has(g) ? '' : ' on'}" data-genre="${esc(g)}" aria-pressed="${!off.has(g)}">${esc(g)}</button>`).join('') || '<span class="muted small">Todavía no hay géneros.</span>'}</div><div class="actions"><button type="button" class="btn" data-close>Cancelar</button><button type="button" class="btn primary" data-save>Guardar</button></div>`);
+  m.addEventListener('click', e => {
+    const chip = e.target.closest('[data-genre]');
+    if (chip) { const on = chip.classList.toggle('on'); chip.setAttribute('aria-pressed', on); on ? off.delete(chip.dataset.genre) : off.add(chip.dataset.genre); }
+    if (e.target.closest('[data-save]')) { DB.put({ ...DB.get('pref-genrehide'), id: 'pref-genrehide', type: 'pref', hidden: [...off] }); m.close(); App.refresh(); }
+  });
 }
 
 /* ---------- renombrar, unir y borrar géneros, tropes y autores ---------- */

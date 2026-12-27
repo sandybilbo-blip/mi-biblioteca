@@ -88,6 +88,13 @@ const ACTIONS = {
     if (off) return set();
     ask('¿Cancelar esta colaboración?\n\nEl libro se queda como está y podrás recuperarla.', { title: 'Colaboración', yes: 'Cancelar colaboración', no: 'Volver', icon: '🤝' }).then(ok => { if (ok) set(); });
   },
+  'collab-done': id => {
+    const c = DB.get(id);
+    if (c.collabDone) { DB.put({ ...c, collabDone: false, collabWhere: '' }); App.refresh(); return toast('Vuelve a estar pendiente.'); }
+    formModal('Colaboración completada', [['where', '¿Dónde la has publicado? (opcional)', 'text', { full: true, suggest: ['TikTok', 'Goodreads', 'Amazon', 'NetGalley', 'YouTube', ...allOf('copy', 'collabWhere')] }]], {}, v => {
+      DB.put({ ...DB.get(id), collabDone: true, collabCancel: false, collabWhere: v.where }); toast('Colaboración completada.');
+    }, { save: 'Marcar completada' });
+  },
   'club-new': () => newClub(),
   'club-year': step => { clubYear = String(+(clubYear || today().slice(0, 4)) + +step); App.refresh(); },
   'pick-queue': id => pickToNext(id),
@@ -172,11 +179,16 @@ const ACTIONS = {
   'del-collection': id => confirmDo('¿Eliminar esta lista? Los libros no se borran.', () => { DB.remove(id); location.hash = '#/colecciones'; }),
   pick: id => pickBooks(DB.get(id)),
   'new-goal': () => editGoal(),
+  'repeat-goal': id => repeatGoal(DB.get(id)),
   'edit-goal': id => editGoal(DB.get(id)),
   slot: id => pickSlot(id),
   'toggle-goal': id => { const open = store.get('openGoals', []); store.set('openGoals', open.includes(id) ? open.filter(x => x !== id) : [...open, id]); App.refresh(); },
   'lib-filters': () => { libOpen = !libOpen; App.refresh(); },
   'archive-toggle': () => { store.set('archOpen', !store.get('archOpen', false)); App.refresh(); },
+  'time-today': () => { reading_.year = today().slice(0, 4); reading_.month = today().slice(0, 7); App.refresh(); },
+  'month-today': () => { diary.month = today().slice(0, 7); diary.day = ''; App.refresh(); },
+  'stats-year': step => { stats.year = String(+stats.year + +step); App.refresh(); },
+  'genre-pick': () => pickGenres(),
   time: id => { const [k, v] = id.split(':'); reading_[k] = v; App.refresh(); },
   'time-step': step => {
     if (reading_.by === 'months') reading_.year = String(+reading_.year + +step);
