@@ -197,7 +197,8 @@ function recalcReading(id, fallback = 0) {
   DB.put(next);
   return { finishedNow };
 }
-/* Los audiolibros se miden siempre en tiempo: el que se escucha hace avanzar la barra. */
+/* Los audiolibros se miden en tiempo. Lo que se hubiera anotado en páginas o % se convierte
+   en la misma proporción, sin perder el avance. Sin duración se guarda en % hasta tenerla. */
 function fixAudio() {
   for (const r of DB.all('reading')) {
     const e = DB.get(r.editionId) || r.snapshot || {};
@@ -205,24 +206,48 @@ function fixAudio() {
     const dur = num(e.minutes), cap = v => dur ? Math.min(dur, v) : v;
     const sessions = DB.where('session', 'readingId', r.id).sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
     if (r.unit !== 'minutes') {
-      const pct = r.unit === 'percent';
-      if (pct && !dur) continue;
-      const conv = v => Math.round(num(v) * dur / 100);
-      for (const s of sessions) {
+      const total = r.unit === 'percent' ? 100 : num(e.pages) || num(r.snapshot?.pages);
+      const has = v => v !== undefined && v !== null;
+      const hasPos = num(r.current) > 0 || sessions.some(s => has(s.to) || has(s.toPct) || num(s.pages));
+      if (r.unit === 'percent' && !dur && hasPos) { noPages(sessions, false); continue; }
+      // Posición de cada sesión en tanto por ciento.
+      let pos = num(sessions[0]?.from);
+      const marks = sessions.map(s => {
+        const from = pos;
+        if (has(s.to)) pos = num(s.to); else if (r.unit === 'pages') pos += num(s.pages);
+        const of = (saved, v) => has(saved) ? num(saved) : total ? Math.min(100, v / total * 100) : null;
+        return { s, from: of(s.fromPct, from), to: of(s.toPct, pos) };
+      });
+      const now = !num(r.current) ? 0 : total ? Math.min(100, num(r.current) / total * 100) : marks[marks.length - 1]?.to ?? null;
+      if (hasPos && (now === null || marks.some(x => x.to === null))) continue;
+      const unit = dur || !hasPos ? 'minutes' : 'percent';
+      const conv = p => unit === 'percent' ? Math.round(p * 10) / 10 : Math.round(p / 100 * dur);
+      for (const { s, from, to } of marks) {
         const next = { ...s, pages: 0, autoPages: false };
-        if (pct && s.to !== undefined) Object.assign(next, { from: conv(s.from), to: conv(s.to) });
-        else { next.from = 0; DB.map.set(s.id, { ...DB.map.get(s.id), to: undefined, fromPct: undefined, toPct: undefined }); delete next.to; delete next.fromPct; delete next.toPct; }
+        if (hasPos) {
+          Object.assign(next, { from: conv(from), to: conv(to), fromPct: from, toPct: to });
+          if (unit === 'minutes' && !num(s.minutes)) next.minutes = Math.max(0, next.to - next.from);
+        }
         DB.put(next);
       }
-      const current = pct ? conv(r.current) : cap(sessions.reduce((a, s) => a + num(s.minutes), 0));
-      DB.put({ ...r, unit: 'minutes', current });
-      if (sessions.length) recalcReading(r.id, current);
-    } else if (inProgress(r.status)) {
-      // Sesiones antiguas con tiempo pero sin «He llegado hasta»: no habían movido la barra.
+      DB.put({ ...r, unit, current: hasPos ? conv(now) : 0 });
+    } else {
+      noPages(sessions);
+      if (!inProgress(r.status)) continue;
+      // Sesiones con tiempo pero sin «He llegado hasta»: no habían movido la barra.
       let pos = num(sessions[0]?.from);
       for (const s of sessions) pos = cap(s.to !== undefined ? num(s.to) : pos + num(s.minutes));
       if (pos > num(r.current) || reachedEnd(r, pos)) recalcReading(r.id, num(r.current));
     }
+  }
+}
+/* Un audiolibro no suma páginas. */
+function noPages(sessions, inMinutes = true) {
+  for (const s of sessions) {
+    if (!num(s.pages)) continue;
+    const next = { ...DB.get(s.id), pages: 0, autoPages: false };
+    if (inMinutes && !num(next.minutes) && next.to !== undefined) next.minutes = Math.max(0, num(next.to) - num(next.from));
+    DB.put(next);
   }
 }
 const reachedEnd = (r, value) => totalOf(r) > 0 && num(value) >= totalOf(r);
