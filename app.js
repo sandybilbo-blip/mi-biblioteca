@@ -158,6 +158,7 @@ const ACTIONS = {
   shelf: kind => showShelf(kind),
   saga: key => showSaga(key),
   bar: i => showBar(+i),
+  'authors-year': () => showAuthors(stats.year),
   search: () => quickSearch(),
   'rate-queue': () => rateQueue(),
   webp: async (id, el) => {

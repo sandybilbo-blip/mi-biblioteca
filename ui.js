@@ -75,7 +75,7 @@ document.addEventListener('paste', e => {
 (() => {
   let drag = null, moved = false;
   document.addEventListener('pointerdown', e => {
-    const box = e.pointerType === 'mouse' && e.button === 0 && e.target.closest?.('.heatscroll, .favrow');
+    const box = e.pointerType === 'mouse' && e.button === 0 && e.target.closest?.('.heatscroll, .favrow, .mcovers');
     moved = false; drag = box ? { box, x: e.clientX, left: box.scrollLeft } : null;
   });
   document.addEventListener('pointermove', e => {
@@ -85,8 +85,26 @@ document.addEventListener('paste', e => {
     if (moved) drag.box.scrollLeft = drag.left - dx;
   });
   document.addEventListener('pointerup', () => drag = null);
-  document.addEventListener('dragstart', e => { if (e.target.closest?.('.favrow')) e.preventDefault(); });
+  document.addEventListener('dragstart', e => { if (e.target.closest?.('.favrow, .mcovers')) e.preventDefault(); });
   document.addEventListener('click', e => { if (moved) { moved = false; e.preventDefault(); e.stopPropagation(); } }, true);
+})();
+
+/* Flechas de las filas de portadas: solo cuando no caben. */
+(() => {
+  const fit = strip => {
+    const box = strip.parentElement, max = strip.scrollWidth - strip.clientWidth;
+    $('.prev', box).hidden = strip.scrollLeft < 4;
+    $('.next', box).hidden = strip.scrollLeft > max - 4;
+  };
+  const sizes = new ResizeObserver(list => list.forEach(e => e.target.isConnected && fit(e.target)));
+  new MutationObserver(() => $$('.mstrip > .mcovers:not([data-seen])').forEach(s => { s.dataset.seen = 1; sizes.observe(s); })).observe(document.body, { childList: true, subtree: true });
+  document.addEventListener('scroll', e => { if (e.target.matches?.('.mstrip > .mcovers')) fit(e.target); }, true);
+  document.addEventListener('click', e => {
+    const b = e.target.closest?.('[data-strip]'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const strip = $('.mcovers', b.parentElement);
+    strip.scrollBy({ left: +b.dataset.strip * strip.clientWidth * .8, behavior: 'smooth' });
+  }, true);
 })();
 
 /* En el móvil, las ventanas se cierran deslizando hacia abajo. */

@@ -105,19 +105,35 @@ const clubRow = x => {
   const w = DB.get(x.workId);
   return `<div class="crow"><a href="#/libro/${w.id}" class="ccover">${workCover(w)}</a><button type="button" class="cinfo" data-act="club-entry" data-id="${x.id}" aria-label="${esc(w.title)}: cambiar"><span><b>${esc(w.title)}</b><small>${esc(DB.get(x.clubId).name)} · reunión ${fdate(x.meeting)}</small></span>${clubPill(x)}</button></div>`;
 };
+/* Días que faltan, para el contador de Inicio: solo los diez últimos y sin terminar. */
+function clubCountdown(x) {
+  const k = clubState(x).key, days = Math.round((Date.parse(x.meeting) - Date.parse(today())) / 864e5);
+  return (k === 'pending' || k === 'reading') && days >= 0 && days <= 10 ? days : null;
+}
+function homeClubRow(x) {
+  const w = DB.get(x.workId), days = clubCountdown(x);
+  if (days === null) return clubRow(x);
+  const s = clubState(x), label = days === 0 ? '¡Hoy!' : days === 1 ? '1 día' : days + ' días';
+  return `<div class="crow count${days <= 3 ? ' soon' : ''}"><a href="#/libro/${w.id}" class="ccover">${workCover(w)}</a><button type="button" class="cinfo" data-act="club-entry" data-id="${x.id}" aria-label="${esc(w.title)}: ${days === 0 ? 'la reunión es hoy' : 'quedan ' + label}. Cambiar">
+    <span class="ctxt"><b>${esc(w.title)}</b><small>${esc(DB.get(x.clubId).name)} · reunión ${fdate(x.meeting)}</small></span>
+    <span class="cring"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle class="arc" cx="32" cy="32" r="28" pathLength="100" stroke-dasharray="${days * 10} 100" transform="rotate(-90 32 32)"/></svg><em>${days === 0 ? '¡Hoy!' : `<strong>${days}</strong>${days === 1 ? 'día' : 'días'}`}</em></span>
+    <span class="cprog"><i class="bar"><i style="width:${s.percent || 0}%"></i></i><small>${s.key === 'reading' ? 'Leído ' + s.percent + ' %' : 'Sin empezar'}</small></span></button></div>`;
+}
+/* Pestaña Clubs: el libro manda; el club y la fecha van debajo. */
+function clubCard(x) {
+  const w = DB.get(x.workId);
+  return `<div class="ccard"><div class="cbig"><a href="#/libro/${w.id}" title="${esc(w.title)}">${workCover(w)}</a>${clubPill(x)}</div><button type="button" data-act="club-entry" data-id="${x.id}" aria-label="${esc(w.title)}: cambiar"><b>${esc(w.title)}</b><span>${esc(authorsText(w))}</span><small>${esc(DB.get(x.clubId).name)} · reunión ${fdate(x.meeting)}</small></button></div>`;
+}
 let clubMonth = '';
 function clubsView() {
   const month = clubMonth || today().slice(0, 7), [y, m] = month.split('-').map(Number);
   const all = clubEntries(), list = all.filter(x => clubMonthOf(x) === month), t = clubTally(list);
   const clubs = DB.all('club').sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  return `${profileTabs('clubs')}<div class="between chead"><h2 class="display">Mis clubs</h2><span class="myear">${btn('club-month', '‹', '-1', 'small round')}<b>${FULL_MONTHS[m - 1]} ${y}</b>${btn('club-month', '›', '1', 'small round')}</span></div>
-  ${t.total ? `<p class="small muted">Este mes: ${t.done} de ${t.total} cumplidos</p>` : ''}
-  <div class="clist">${list.map(clubRow).join('') || '<p class="muted small">No hay libro de club de este mes.</p>'}</div>
-  <div class="actions center">${btn('club-add', '＋ Libro del mes', '', 'primary')}${btn('club-new', '＋ Nuevo club')}</div>
-  ${clubs.length ? `<h4 class="ihead">Resumen de cada club</h4><div class="plist">${clubs.map(c => {
-    const mine = all.filter(x => x.clubId === c.id), t = clubTally(mine.filter(x => clubMonthOf(x).startsWith(String(y))));
-    return `<a class="prow" href="#/perfil/clubs/${c.id}"><i>📚</i><span>${esc(c.name)}</span><b>${t.total ? `${y}: ${t.done} de ${t.total}` : mine.length + (mine.length === 1 ? ' libro' : ' libros')}</b><em>›</em></a>`;
-  }).join('')}</div>` : ''}`;
+  return `${profileTabs('clubs')}<div class="cmonth">${btn('club-month', '‹', '-1', 'small round')}<h2 class="display">${FULL_MONTHS[m - 1]} ${y}</h2>${btn('club-month', '›', '1', 'small round')}</div>
+  <div class="ccards">${list.map(clubCard).join('') || '<p class="muted small">No hay libro de club de este mes.</p>'}</div>
+  <div class="cadd">${btn('club-add', '＋ Libro del mes', '', 'primary')}</div>
+  <h4 class="clubshead">Mis clubs</h4><div class="chips clubchips">${clubs.map(c => `<a class="chip" href="#/perfil/clubs/${c.id}">${esc(c.name)} ›</a>`).join('')}<button type="button" class="chip newchip" data-act="club-new">＋ Nuevo club</button></div>
+  ${t.total ? `<p class="small muted">Este mes: ${t.done} de ${t.total} cumplidos</p>` : ''}`;
 }
 function newClub() {
   formModal('Nuevo club', [['name', 'Nombre del club', 'text', { required: true, full: true }]], {}, v => {
@@ -159,7 +175,7 @@ function clubsBlock() {
   const month = today().slice(0, 7);
   const list = clubEntries().filter(x => clubMonthOf(x) === month || (x.meeting >= today() && ['pending', 'reading'].includes(clubState(x).key)));
   if (!list.length) return '';
-  return `<div class="section between"><h3>Mis clubs</h3><a class="small" href="#/perfil/clubs">Ver todo</a></div><div class="clist">${list.map(clubRow).join('')}</div>`;
+  return `<div class="section between"><h3>Mis clubs</h3><a class="small" href="#/perfil/clubs">Ver todo</a></div><div class="clist">${list.map(homeClubRow).join('')}</div>`;
 }
 const manualOptions = [['', 'Automático (según tus lecturas)'], ...Object.entries(CLUB_STATES).filter(([k]) => !['reading', 'pending'].includes(k)).map(([k, [t]]) => [k, t])];
 function addClubBook(preset) {
