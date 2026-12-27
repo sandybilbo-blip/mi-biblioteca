@@ -4,15 +4,19 @@
 const pick = { genre: '', tag: '', short: false, ids: [] };
 const pagesOf = w => num(mainEdition(w)?.pages);
 const wasRead = w => readingsOf(w).some(r => r.status === 'Leído');
+/* Números de una saga ya leídos, sueltos o dentro de un recopilatorio. */
+const coveredTomes = books => new Set(books.flatMap(w => volumesOf(w).length ? readingsOf(w).flatMap(r => tomesDone(r, w).map(t => t.n)) : wasRead(w) && String(w.sagaNumber ?? '') !== '' ? [num(w.sagaNumber)] : []));
 function sagaNext(name) {
   const books = DB.all('work').filter(w => w.saga && norm(w.saga) === norm(name));
   if (books.some(w => ['Leyendo', 'En pausa'].includes(statusOf(w)))) return null;
   const main = books.filter(w => !isExtra(w));
-  const next = main.filter(w => !wasRead(w) && !main.some(o => o !== w && sagaOrder(o) === sagaOrder(w) && wasRead(o))).sort((a, b) => sagaOrder(a) - sagaOrder(b))[0];
+  const covered = coveredTomes(books);
+  const done = w => wasRead(w) || (volumesOf(w).length ? volumesOf(w).every(n => covered.has(n)) : covered.has(sagaOrder(w)));
+  const next = main.filter(w => !done(w) && !main.some(o => o !== w && sagaOrder(o) === sagaOrder(w) && wasRead(o))).sort((a, b) => sagaOrder(a) - sagaOrder(b))[0];
   if (!next) return null;
   // Sin saltos: los tomos anteriores tienen que estar en la biblioteca (y leídos).
   const n = sagaOrder(next);
-  if (n < 1e9) for (let i = 1; i < n; i++) if (!main.some(w => sagaOrder(w) === i)) return null;
+  if (n < 1e9) for (let i = 1; i < n; i++) if (!main.some(w => sagaOrder(w) === i || volumesOf(w).includes(i))) return null;
   return next;
 }
 /* Extras sin leer que van antes del tomo propuesto. */

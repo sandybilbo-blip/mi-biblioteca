@@ -125,6 +125,7 @@ function migrateCollab() {
   for (const c of DB.all('copy').filter(c => c.state === 'Cedido')) DB.put({ ...c, state: 'Colaboración', collab: true });
   migratePlatform();
   dropOldEmotion();
+  for (const r of DB.all('reading').filter(r => (r.status === 'Leyendo' || r.status === 'En pausa') && DB.get(r.workId))) initialSession(r.id);
 }
 /* Huella retirada: se quita de los libros que la tenían. Con updatedAt + 1 no pisa cambios más nuevos de otro dispositivo. */
 function dropOldEmotion() {
@@ -149,6 +150,7 @@ const workFields = () => [
   ['tags', 'Tropes', 'picker', { suggest: allOf('work', 'tags') }],
   ['settings', 'Ambientación', 'picker', { one: true, suggest: allOf('work', 'settings') }],
   ['saga', 'Saga o serie', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Nº en la saga', 'number'],
+  ['isOmni', 'Es un volumen recopilatorio', 'checkbox'], ['omni', 'Tomos que contiene (1-3, o «toda»)', 'text'],
   ['characters', 'Personajes favoritos', 'textarea'], ['synopsis', 'Sinopsis', 'textarea']
 ];
 
@@ -247,6 +249,7 @@ function addBook(preset = {}) {
     ['isSaga', '¿Es parte de una saga?', 'checkbox'],
     ['saga', 'Nombre de la saga', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Número en la saga', 'number'],
     ['sagaTotal', 'Libros en la saga (opcional)', 'number'],
+    ...workFields().filter(f => ['isOmni', 'omni'].includes(f[0])),
     workFields().find(f => f[0] === 'genres'),
     workFields().find(f => f[0] === 'tags'),
     workFields().find(f => f[0] === 'settings'),
@@ -261,6 +264,7 @@ function addBook(preset = {}) {
     if (!v.isEdition) v.existing = '';
     else if (!DB.get(v.existing)) { toast('Elige de qué libro es otra edición, o desmarca la casilla.'); return false; }
     if (!askCollab(m)) return false;
+    if (!omniOk({ ...v, isOmni: v.isOmni && v.isSaga })) return false;
     const existing = v.existing && DB.get(v.existing);
     if (!existing) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
@@ -271,6 +275,7 @@ function addBook(preset = {}) {
       }
     }
     const { work, edition } = createBook({ ...v, ...copyData(v, v.own, isDigital(v)), own: v.own, workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
+    if (!existing && v.isSaga && v.isOmni) DB.put({ ...work, omni: v.omni.trim(), sagaNumber: work.sagaNumber || volumesOf({ ...work, omni: v.omni })[0] || '' });
     // Otra edición sin portada propia: usa la que ya tenía el libro.
     const top = v.existing && !edition.cover && mainEdition(work);
     if (top && top.id !== edition.id && coverOf(top)) DB.put({ ...edition, coverFrom: top.cover ? top.id : top.coverFrom });
@@ -293,6 +298,7 @@ function addBook(preset = {}) {
     const st = el('status').value;
     wrap('start').hidden = st === 'Pendiente'; wrap('finish').hidden = rateBox.hidden = st !== 'Leído';
     wrap('saga').hidden = wrap('sagaNumber').hidden = wrap('sagaTotal').hidden = !el('isSaga').checked;
+    wrap('isOmni').hidden = !el('isSaga').checked; wrap('omni').hidden = !el('isSaga').checked || !el('isOmni').checked;
     const digital = isDigital({ format: el('format').value });
     applyRules(m, digital);
     const none = m.collabAnswer() === null || !el('own').value;
@@ -369,8 +375,11 @@ function editWork(w) {
   const e = mainEdition(w), fields = workFields();
   fields.splice(fields.findIndex(x => x[0] === 'sagaNumber') + 1, 0, ['sagaTotal', 'Libros en la saga (opcional)', 'number']);
   if (e) fields.splice(3, 0, ['published', 'Fecha de publicación (edición de portada)', 'date']);
-  const form = formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', '), settings: (w.settings || []).join(', ') }, v => {
-    const { published: date, sagaTotal: total, ...rest } = v;
+  const form = formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', isOmni: !!w.omni, published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', '), settings: (w.settings || []).join(', ') }, v => {
+    const { published: date, sagaTotal: total, isOmni, ...rest } = v;
+    if (!omniOk(v)) return false;
+    rest.omni = isOmni ? v.omni.trim() : '';
+    if (isOmni && String(rest.sagaNumber ?? '') === '') rest.sagaNumber = volumesOf(rest)[0] || '';
     setSagaTotal(v.saga, total);
     // Al corregir el título, se corrige el que se esté usando (el original o el de una edición).
     if (w.baseTitle && rest.title !== w.title) {
@@ -381,6 +390,18 @@ function editWork(w) {
     if (e && date !== (e.published || '')) DB.put({ ...e, published: date, year: date ? date.slice(0, 4) : e.year });
   });
   linkSagaTotal(form);
+  linkOmni(form);
+}
+function linkOmni(form) {
+  const check = form.querySelector('[name=isOmni]'), field = form.querySelector('[name=omni]').closest('label');
+  const fit = () => field.hidden = !check.checked;
+  check.addEventListener('change', fit); fit();
+}
+function omniOk(v) {
+  if (!v.isOmni) return true;
+  if (!v.saga) return toast('Un recopilatorio necesita el nombre de la saga.'), false;
+  if (!/^\s*tod|\d/i.test(v.omni || '')) return toast('Indica los tomos que contiene: por ejemplo 1-3, o «toda».'), false;
+  return true;
 }
 /* Al cambiar de saga, muestra el total de la saga elegida. */
 function linkSagaTotal(m) {
@@ -552,6 +573,7 @@ function editReading(w, r) {
     if (next.finish !== (r?.finish || '')) next.finishAuto = false;
     const saved = DB.put(next);
     sameDaySession(saved.id);
+    initialSession(saved.id);
     if (saved.status === 'Leído' && r?.status !== 'Leído' && !saved.rating) setTimeout(() => celebrate(saved.id));
     else rateReading(saved.id, num(r?.rating));
   });
@@ -575,6 +597,33 @@ function editReading(w, r) {
   if (!r) m.querySelector('[name=editionId]').onchange = e => m.querySelector('[name=unit]').value = unitFor(DB.get(e.target.value));
 }
 /* Si empieza y termina el mismo día, apunta sola la sesión con todo el libro. */
+/* Lectura con fecha de inicio y página, pero sin sesiones: se anota sola la del primer día. */
+function initialSession(id) {
+  const r = DB.get(id), key = 'ini-' + id;
+  if (!r || r.status === 'Leído' || r.status === 'Pendiente' || !r.start || !num(r.current) || DB.map.has(key) || DB.where('session', 'readingId', id).length) return;
+  const total = totalOf(r), now = num(r.current);
+  const pages = r.unit === 'pages' ? now : r.unit === 'percent' ? Math.round(now / 100 * num((DB.get(r.editionId) || r.snapshot)?.pages)) : 0;
+  DB.put({ id: key, type: 'session', workId: r.workId, readingId: id, date: r.start, minutes: r.unit === 'minutes' ? now : 0, pages, from: 0, to: total ? Math.min(total, now) : now, note: '', initial: true });
+  recalcReading(id, 0);
+}
+/* Recopilatorio con todos los tomos marcados. */
+async function askOmniEnd(id, date) {
+  const yes = await ask('¿Terminas el volumen entero?\n\nHas marcado todos sus libros.', { title: 'Recopilatorio', yes: 'Sí, terminado', no: 'Todavía no', icon: '📚' });
+  const r = DB.get(id);
+  if (!yes || !r || r.status === 'Leído') return;
+  DB.put({ ...r, status: 'Leído', finish: date });
+  App.refresh(); celebrate(id);
+}
+/* Nota de un tomo. Si no hay nota general puesta a mano, el volumen lleva la media. */
+function rateTome(id, n, value) {
+  const w = DB.get(id), volRatings = { ...w.volRatings };
+  if (value) volRatings[n] = value; else delete volRatings[n];
+  const next = { ...w, volRatings }, notes = Object.values(volRatings).map(num);
+  if (!num(w.rating) || num(w.rating) === num(w.ratingAvg)) {
+    next.ratingAvg = next.rating = notes.length ? Math.round(notes.reduce((a, b) => a + b, 0) / notes.length * 2) / 2 : 0;
+  }
+  DB.put(next);
+}
 function sameDaySession(id) {
   const r = DB.get(id); if (!r) return;
   const sessions = DB.where('session', 'readingId', id), auto = sessions.find(s => s.auto);
@@ -680,18 +729,32 @@ function addSession(w, preset = {}) {
       reading = DB.put({ type: 'reading', workId: w.id, editionId: e?.id || '', snapshot: snapshot(e), status: 'Leyendo', start: v.date, finish: '', unit: unitFor(e), current: 0, rating: 0, review: '' });
     }
     const done = reading.status === 'Leído', total = totalOf(reading);
-    const others = DB.where('session', 'readingId', reading.id);
+    let others = DB.where('session', 'readingId', reading.id);
+    // Sesión creada sola con la página por la que ibas: lo que anotes de ese día o anterior sale de ella.
+    const first0 = others.find(s => s.initial && v.date <= s.date);
+    if (first0) others = others.filter(s => s !== first0);
     const before = others.filter(s => s.date <= v.date);
     // Al añadir al final de una lectura en curso se parte de donde vas; si es atrasada, de la sesión anterior.
-    const from = !done && before.length === others.length ? num(reading.current) : Math.max(0, ...before.map(s => num(s.to)));
+    const from = !first0 && !done && before.length === others.length ? num(reading.current) : Math.max(0, ...before.map(s => num(s.to)));
     let pages = num(v.pages), to = v.to === '' ? null : num(v.to);
     if (to === null && pages && reading.unit === 'pages') to = total ? Math.min(total, from + pages) : from + pages;
     const session = { type: 'session', workId: w.id, readingId: reading.id, date: v.date, minutes: num(v.minutes), pages, note: v.note, from };
     if (!pages && to !== null && reading.unit === 'pages') Object.assign(session, { pages: Math.max(0, to - from), autoPages: true });
     if (to !== null) session.to = to;
+    if (first0) {
+      const rest = num(first0.to) - num(session.to);
+      // La posición inicial deja hueco a lo que ahora se detalla, para no sumarlo dos veces.
+      if (session.to === undefined) {} else if (rest > 0) DB.put({ ...first0, from: num(session.to), pages: reading.unit === 'pages' ? rest : num(first0.pages), created: Date.now() + 1 });
+      else DB.remove(first0.id);
+    }
     DB.put(session);
+    const marked = $$('[data-tome]', m).filter(c => c.classList.contains('on')).map(c => c.dataset.tome);
+    if (vols.length && !done) {
+      const current = DB.get(reading.id), old = current.vols || {};
+      DB.put({ ...current, vols: Object.fromEntries(marked.map(n => [n, old[n] || v.date])) });
+    }
     if (recalcReading(reading.id, num(reading.current)).finishedNow) setTimeout(() => celebrate(reading.id));
-    else toast('Sesión guardada');
+    else { toast('Sesión guardada'); if (vols.length && marked.length === vols.length && !done) setTimeout(() => askOmniEnd(reading.id, v.date), 200); }
   });
   const select = m.querySelector('[name=readingId]'), edition = m.querySelector('[name=editionId]').closest('label');
   const sync = () => edition.hidden = !!select.value;
@@ -702,6 +765,18 @@ function addSession(w, preset = {}) {
   };
   const fit = () => { sync(); m.querySelector('[name=minutes]').closest('label').hidden = !audio(); };
   editionSelect.onchange = fit;
+  const vols = volumesOf(w), tomeBox = document.createElement('div');
+  const tomes = () => {
+    const r = DB.get(select.value);
+    tomeBox.innerHTML = `<div class="small muted">¿Has terminado algún libro?</div><div class="chips tomechips">${vols.map(n => `<button type="button" class="chip${r?.vols?.[n] ? ' on' : ''}" data-tome="${n}" aria-pressed="${!!r?.vols?.[n]}">#${n}</button>`).join('')}</div>`;
+    tomeBox.hidden = r?.status === 'Leído';
+  };
+  if (vols.length) {
+    tomeBox.className = 'full tomefield';
+    m.querySelector('[name=note]').closest('label').before(tomeBox);
+    tomeBox.onclick = e => { const c = e.target.closest('[data-tome]'); if (c) c.setAttribute('aria-pressed', c.classList.toggle('on')); };
+    select.addEventListener('change', tomes); tomes();
+  }
   select.onchange = () => { fit(); const r = DB.get(select.value); if (r?.status === 'Leído' && r.finish) m.querySelector('[name=date]').value = r.finish; };
   fit();
   optionalNote(m);
@@ -760,8 +835,11 @@ function showSaga(key) {
   const books = sagaBooks(key); if (!books.length) return;
   const name = books[0].saga, info = sagaInfo(key), done = info.closed, dropped = info.dropped;
   const next = dropped ? null : sagaNext(name);
+  const covered = coveredTomes(books);
   const label = w => {
-    const status = statusOf(w);
+    const status = statusOf(w), vols = volumesOf(w), got = vols.filter(n => covered.has(n)).length;
+    if (vols.length && got && got < vols.length && !wasRead(w)) return [`${got} de ${vols.length}`, 'now'];
+    if (!vols.length && !wasRead(w) && covered.has(num(w.sagaNumber))) return ['Leído', 'read'];
     if (wasRead(w)) return [num(w.rating) ? '★ ' + String(num(w.rating)).replace('.', ',') : 'Leído', 'read'];
     if (status === 'Leyendo' || status === 'En pausa') return [status, 'now'];
     if (next && w.id === next.id && isOut(w)) return ['Te toca', 'next'];
@@ -771,7 +849,7 @@ function showSaga(key) {
   const counted = books.filter(w => !isExtra(w)), total = info.total, read = info.read;
   const state = dropped ? 'Abandonada' : info.state === 'done' ? 'Terminada' : done ? 'Marcada como terminada' : '';
   const shelf = books.map(w => {
-    const [text, cls] = label(w), n = String(w.sagaNumber ?? '');
+    const [text, cls] = label(w), n = numberLabel(w).slice(1);
     return `<a class="sbook ${cls}${isExtra(w) ? ' extra' : ''}" href="#/libro/${w.id}" title="${esc(w.title)}" aria-label="${n ? '#' + esc(n) + ' ' : ''}${esc(w.title)}: ${text}"><span class="scover">${workCover(w)}</span><b>${n ? '#' + esc(n) : ''}</b><small>${text}</small></a>`;
   }).join('');
   const icon = (cls, on, title, content) => `<button type="button" class="pencil ${cls}${on ? ' on' : ''}" aria-label="${title}" title="${title}">${content}</button>`;

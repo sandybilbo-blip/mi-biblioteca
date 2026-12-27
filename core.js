@@ -92,6 +92,29 @@ const mainEdition = w => DB.get(w.coverEditionId) || editionsOf(w)[0];
 const coverOf = e => e ? e.cover || (e.coverFrom ? DB.get(e.coverFrom)?.cover : '') || '' : '';
 /* #0 y decimales (.5) son extras de la saga: no cuentan en el total. */
 const isExtra = w => { const n = String(w.sagaNumber ?? '').trim(); return n !== '' && (num(n) === 0 || num(n) % 1 !== 0); };
+/* Volumen recopilatorio: qué tomos de la saga contiene («1-3», «1, 2» o «toda»). */
+function volumesOf(w) {
+  if (!w?.omni || !w.saga) return [];
+  const text = norm(w.omni);
+  if (/^tod/.test(text)) {
+    const others = DB.all('work').filter(o => o.saga && !o.omni && norm(o.saga) === norm(w.saga)).map(o => num(o.sagaNumber)).filter(n => n > 0 && n % 1 === 0);
+    const last = Math.max(num(DB.get(sagaId(w.saga))?.total), ...others, 0);
+    return Array.from({ length: last }, (_, i) => i + 1);
+  }
+  const range = text.match(/^(\d+)\s*(?:-|–|a|al)\s*(\d+)$/);
+  if (range) return Array.from({ length: Math.max(0, Math.min(60, +range[2] - +range[1] + 1)) }, (_, i) => +range[1] + i);
+  return uniq((text.match(/\d+/g) || []).map(Number)).sort((a, b) => a - b);
+}
+const numberLabel = w => { const v = volumesOf(w); return v.length ? '#' + (v.length > 1 && v[v.length - 1] - v[0] === v.length - 1 ? v[0] + '–' + v[v.length - 1] : v.join(', ')) : String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : ''; };
+/* Tomos terminados dentro de una lectura del recopilatorio, con su fecha. */
+function tomesDone(r, w = DB.get(r.workId)) {
+  return volumesOf(w).filter(n => r.status === 'Leído' || r.vols?.[n]).map(n => ({ n, date: r.vols?.[n] || r.finish || '' }));
+}
+/* Libros leídos de una lista de obras: un recopilatorio cuenta tantos como tomos terminados. */
+const readCount = works => works.reduce((a, w) => {
+  const reads = readingsOf(w);
+  return a + (volumesOf(w).length ? new Set(reads.flatMap(r => tomesDone(r, w).map(t => t.n))).size : reads.some(r => r.status === 'Leído') ? 1 : 0);
+}, 0);
 const authorsText = w => (w.authors || []).join(', ') || 'Autor desconocido';
 function statusOf(w) {
   const r = readingsOf(w);

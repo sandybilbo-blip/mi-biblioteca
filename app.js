@@ -183,7 +183,18 @@ const ACTIONS = {
   'edit-goal': id => editGoal(DB.get(id)),
   slot: id => pickSlot(id),
   'toggle-goal': id => { const open = store.get('openGoals', []); store.set('openGoals', open.includes(id) ? open.filter(x => x !== id) : [...open, id]); App.refresh(); },
-  'lib-filters': () => { libOpen = !libOpen; App.refresh(); },
+  'lib-filters': () => openFilters(),
+  'lib-view': () => openViewOptions(),
+  'lib-drop': key => { lib[key] = ''; App.refresh(); },
+  'add-favs': () => addFavorites(),
+  tome: (id, el) => {
+    const w = DB.get(id), n = el.dataset.v, r = readingsOf(w).filter(x => x.status !== 'Leído').pop();
+    if (!r) return toast('Primero añade una lectura de este volumen.');
+    const vols = { ...r.vols };
+    if (vols[n]) delete vols[n]; else vols[n] = today();
+    DB.put({ ...r, vols }); App.refresh();
+    if (!r.vols?.[n] && volumesOf(w).every(v => vols[v])) askOmniEnd(r.id, today());
+  },
   'archive-toggle': () => { store.set('archOpen', !store.get('archOpen', false)); App.refresh(); },
   'time-today': () => { reading_.year = today().slice(0, 4); reading_.month = today().slice(0, 7); App.refresh(); },
   'month-today': () => { diary.month = today().slice(0, 7); diary.day = ''; App.refresh(); },
@@ -277,6 +288,7 @@ function bind() {
       rateReading(r.id, previous); App.refresh(); return;
     }
     const box = e.target.closest('[data-work]');
+    if (box && e.detail.name.startsWith('vol:')) { rateTome(box.dataset.work, e.detail.name.slice(4), e.detail.value); return App.refresh(); }
     if (box && e.detail.name === 'work') { DB.put({ ...DB.get(box.dataset.work), rating: e.detail.value, ratingCleared: !e.detail.value }); App.refresh(); }
   });
   $('.nav').addEventListener('click', e => { if (e.target.closest('a')) Trail.stack = []; });

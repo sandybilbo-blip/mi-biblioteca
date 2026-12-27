@@ -510,7 +510,7 @@ const Kinds = {
         const panel = (x, top, w, h, label) => { Art.box(c, x, top, w, h, 12, 'rgba(255,255,255,.74)'); if (label) Art.write(c, label, x + w / 2, top + 11, 8, { color: Art.ACCENT, spacing: 1.5 }); };
         const top3 = list => { const total = list.reduce((a, x) => a + x[1], 0), parts = list.slice(0, 2); if (list.length > 2) parts.push(['Otros', total - parts.reduce((a, x) => a + x[1], 0)]); return parts.map(([k, v], i) => [k, v, ['#8a63b8', '#d9679b', '#8fb4e8'][i], Math.round(v / (total || 1) * 100)]); };
         const genres = top3(tally('genres', s.off));
-        const formats = FORMATS.map((f, i) => [['Físico', 'Ebook', 'Audio'][i], done.filter(r => editionOf(r).format === f).length, ['#6d3fa8', '#c4a8ee', '#e48ab4'][i]]).filter(x => x[1]).map(x => [...x, Math.round(x[1] / (done.filter(r => FORMATS.includes(editionOf(r).format)).length || 1) * 100)]);
+        const kinds = top3(Object.entries(done.reduce((a, r) => { const w = DB.get(r.workId); if (!hiddenWork(w, s.off)) { const k = readingKind(w); a[k] = (a[k] || 0) + 1; } return a; }, {})).sort((a, b) => b[1] - a[1]));
         const ring = (x, top, label, parts) => {
           panel(x, top, 117, 128, label);
           Art.donut(c, parts, x + 58.5, top + 50, 24, 11);
@@ -523,7 +523,7 @@ const Kinds = {
         const books = author ? works.filter(w => (w.authors || []).includes(author[0]) && !hiddenWork(w, s.off)) : [];
         Art.stack(c, [
           ...header('MI PERFIL LECTOR', 24), Art.gap(10),
-          { h: 128, draw: top => { ring(14, top, 'GÉNEROS', genres); ring(139, top, 'FORMATO', formats); } },
+          { h: 128, draw: top => { ring(14, top, 'GÉNEROS', genres); ring(139, top, 'TIPO', kinds); } },
           tropes.length ? Art.gap(8) : null,
           tropes.length ? { h: 24 + tropes.length * 15, draw: top => {
             panel(14, top, 242, 24 + tropes.length * 15, 'MIS TROPES');
