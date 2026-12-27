@@ -596,7 +596,10 @@ function editReading(w, r) {
     add.onclick = () => { open = true; fit(); review.focus(); };
   }
   const unit = m.querySelector('[name=unit]'), current = m.querySelector('[name=current]');
-  const inHours = () => hmField(current, unit.value === 'minutes', 'Voy por (horas : minutos)');
+  const inHours = () => {
+    hmField(current, unit.value === 'minutes', 'Voy por (horas : minutos)');
+    unit.closest('label').hidden = unit.value === 'minutes' && isAudio(DB.get(m.querySelector('[name=editionId]').value) || r?.snapshot || first);
+  };
   unit.addEventListener('change', inHours); inHours();
   const fit = () => {
     const busy = inProgress(status.value);
@@ -775,9 +778,14 @@ function addSession(w, preset = {}) {
     const before = others.filter(s => s.date <= v.date);
     // Al añadir al final de una lectura en curso se parte de donde vas; si es atrasada, de la sesión anterior.
     const from = !first0 && !done && before.length === others.length ? num(reading.current) : Math.max(0, ...before.map(s => num(s.to)));
-    let pages = num(v.pages), to = v.to === '' ? null : num(v.to);
+    let pages = num(v.pages), to = v.to === '' ? null : num(v.to), minutes = num(v.minutes);
+    if (reading.unit === 'minutes') {
+      pages = 0;
+      if (to === null && minutes) to = total ? Math.min(total, from + minutes) : from + minutes;
+      else if (!minutes && to !== null) minutes = Math.max(0, to - from);
+    }
     if (to === null && pages && reading.unit === 'pages') to = total ? Math.min(total, from + pages) : from + pages;
-    const session = { type: 'session', workId: w.id, readingId: reading.id, date: v.date, minutes: num(v.minutes), pages, note: v.note, from };
+    const session = { type: 'session', workId: w.id, readingId: reading.id, date: v.date, minutes, pages, note: v.note, from };
     if (!pages && to !== null && reading.unit === 'pages') Object.assign(session, { pages: Math.max(0, to - from), autoPages: true });
     if (to !== null) session.to = to;
     if (first0) {
@@ -804,6 +812,7 @@ function addSession(w, preset = {}) {
   const fit = () => {
     sync(); m.querySelector('[name=minutes]').closest('label').hidden = !audio();
     hmField(m.querySelector('[name=minutes]'));
+    m.querySelector('[name=pages]').closest('label').hidden = audio();
     hmField(m.querySelector('[name=to]'), unitNow() === 'minutes', 'He llegado hasta (horas : minutos)');
   };
   editionSelect.onchange = fit;
@@ -846,8 +855,10 @@ function editSession(s) {
     ['date', 'Día', 'date', { required: true }], ['minutes', 'Tiempo escuchado (horas : minutos)', 'number'],
     ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas', 'number'], ['note', 'Nota de la sesión', 'textarea']
   ], s, v => {
-    const next = { ...s, auto: false, date: v.date, minutes: num(v.minutes), note: v.note, pages: num(v.pages) };
+    const next = { ...s, auto: false, date: v.date, minutes: num(v.minutes), note: v.note, pages: audio ? 0 : num(v.pages) };
     if (v.to === '') delete next.to; else next.to = num(v.to);
+    // Si solo cambia el tiempo escuchado, la posición se mueve con él.
+    if (reading?.unit === 'minutes' && v.to !== '' && num(v.to) === num(s.to) && num(v.minutes) !== num(s.minutes)) next.to = num(s.from) + num(v.minutes);
     const pagesTouched = num(v.pages) !== num(s.pages);
     next.autoPages = !pagesTouched && (s.autoPages || String(v.to) !== String(s.to ?? ''));
     // put() mezcla con lo guardado, así que si se borra la posición hay que quitarla antes.
@@ -861,6 +872,7 @@ function editSession(s) {
   const vols = reading && reading.status !== 'Leído' ? volumesOf(DB.get(s.workId)) : [], tomeBox = vols.length && tomeField(vols);
   if (tomeBox) { tomeBox.fill(reading.vols); m.querySelector('[name=note]').closest('label').before(tomeBox); }
   if (!audio) m.querySelector('[name=minutes]').closest('label').hidden = true;
+  else m.querySelector('[name=pages]').closest('label').hidden = true;
   hmField(m.querySelector('[name=minutes]'));
   hmField(m.querySelector('[name=to]'), reading?.unit === 'minutes', 'He llegado hasta (horas : minutos)');
   optionalNote(m);

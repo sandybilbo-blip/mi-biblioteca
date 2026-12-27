@@ -35,7 +35,7 @@ const Trail = {
 const App = {
   route() { return location.hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch { return p; } }); },
   refresh() {
-    applyLayout();
+    applyLayout(); fixAudio();
     let [page, a, b] = this.route(); if (!V[page]) page = 'inicio';
     const y = scrollY;
     $('#view').innerHTML = V[page](a, b);

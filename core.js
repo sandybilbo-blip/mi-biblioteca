@@ -142,8 +142,13 @@ function progressText(r) {
   const e = DB.get(r.editionId) || r.snapshot || {}, p = Math.round(percent(r));
   if (r.status === 'Leído' && totalOf(r) && r.unit !== 'percent') r = { ...r, current: totalOf(r) };
   if (r.unit === 'pages') return `${num(r.current)}${num(e.pages) ? ' / ' + num(e.pages) : ''} págs.${num(e.pages) ? ` · ${p} %` : ''}`;
-  if (r.unit === 'minutes') return `${hhmm(r.current)}${num(e.minutes) ? ` de ${hhmm(e.minutes)} · ${p} %` : ''}`;
+  if (r.unit === 'minutes') return `${hhmm(r.current)}${num(e.minutes) ? ` de ${hhmm(e.minutes)} · ${p} %${r.status !== 'Leído' && num(e.minutes) > num(r.current) ? ` · quedan ${hhmm(num(e.minutes) - num(r.current))}` : ''}` : ''}`;
   return `${p} %`;
+}
+/* Sin la duración del audiolibro no hay barra: se ofrece añadirla. */
+function noDuration(r) {
+  const e = DB.get(r.editionId);
+  return e?.format === 'Audiolibro' && !num(e.minutes) && r.status !== 'Leído' ? `<div>${btn('edit-edition', '＋ Añadir duración para ver cuánto queda', e.id, 'small')}</div>` : '';
 }
 /* Total de la edición en la unidad de la lectura (0 si no se conoce). */
 function totalOf(r) {
@@ -175,8 +180,9 @@ function recalcReading(id, fallback = 0) {
     const from = pos;
     if (s.to !== undefined) pos = cap(num(s.to));
     else if (r.unit === 'pages') pos = cap(pos + num(s.pages));
+    else if (r.unit === 'minutes') pos = cap(pos + num(s.minutes));
     const next = { ...s };
-    if (total && (s.to !== undefined || r.unit === 'pages')) Object.assign(next, { fromPct: Math.min(100, from / total * 100), toPct: Math.min(100, pos / total * 100) });
+    if (total && (s.to !== undefined || r.unit === 'pages' || r.unit === 'minutes')) Object.assign(next, { fromPct: Math.min(100, from / total * 100), toPct: Math.min(100, pos / total * 100) });
     if (s.autoPages) next.pages = Math.max(0, pos - from);
     if (next.fromPct !== s.fromPct || next.toPct !== s.toPct || next.pages !== s.pages) DB.put(next);
     if (!end && reachedEnd(r, pos)) end = s;
@@ -190,6 +196,34 @@ function recalcReading(id, fallback = 0) {
   else if (!end && next.finishAuto) Object.assign(next, { finish: '', finishAuto: false });
   DB.put(next);
   return { finishedNow };
+}
+/* Los audiolibros se miden siempre en tiempo: el que se escucha hace avanzar la barra. */
+function fixAudio() {
+  for (const r of DB.all('reading')) {
+    const e = DB.get(r.editionId) || r.snapshot || {};
+    if (e.format !== 'Audiolibro') continue;
+    const dur = num(e.minutes), cap = v => dur ? Math.min(dur, v) : v;
+    const sessions = DB.where('session', 'readingId', r.id).sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
+    if (r.unit !== 'minutes') {
+      const pct = r.unit === 'percent';
+      if (pct && !dur) continue;
+      const conv = v => Math.round(num(v) * dur / 100);
+      for (const s of sessions) {
+        const next = { ...s, pages: 0, autoPages: false };
+        if (pct && s.to !== undefined) Object.assign(next, { from: conv(s.from), to: conv(s.to) });
+        else { next.from = 0; DB.map.set(s.id, { ...DB.map.get(s.id), to: undefined, fromPct: undefined, toPct: undefined }); delete next.to; delete next.fromPct; delete next.toPct; }
+        DB.put(next);
+      }
+      const current = pct ? conv(r.current) : cap(sessions.reduce((a, s) => a + num(s.minutes), 0));
+      DB.put({ ...r, unit: 'minutes', current });
+      if (sessions.length) recalcReading(r.id, current);
+    } else if (inProgress(r.status)) {
+      // Sesiones antiguas con tiempo pero sin «He llegado hasta»: no habían movido la barra.
+      let pos = num(sessions[0]?.from);
+      for (const s of sessions) pos = cap(s.to !== undefined ? num(s.to) : pos + num(s.minutes));
+      if (pos > num(r.current) || reachedEnd(r, pos)) recalcReading(r.id, num(r.current));
+    }
+  }
 }
 const reachedEnd = (r, value) => totalOf(r) > 0 && num(value) >= totalOf(r);
 const unitFor = e => e?.format === 'Audiolibro' ? 'minutes' : e?.format === FORMATS[1] && !num(e.pages) ? 'percent' : num(e?.pages) ? 'pages' : 'percent';
