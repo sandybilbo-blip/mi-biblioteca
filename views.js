@@ -139,11 +139,14 @@ const homeShown = () => {
   return saved;
 };
 /* Una cita distinta cada día. */
+/* Cita del día: completa hasta 10 líneas; si es más larga, «Ver más». */
+let quoteOpen = '';
 function quoteBlock() {
   const quotes = DB.all('note').filter(n => n.kind === 'Cita' && n.text && DB.get(n.workId)).sort((a, b) => a.id.localeCompare(b.id));
   if (!quotes.length) return `<div class="quoteday section"><span class="qmark">“</span><div><p>Guarda tu primera cita desde la ficha de un libro y aparecerá aquí.</p></div></div>`;
   const q = quotes[Math.round(Date.parse(today()) / 864e5) % quotes.length], w = DB.get(q.workId);
-  return `<a class="quoteday section" href="#/libro/${w.id}/notas"><span class="qmark">“</span><div><p>${esc(q.text)}</p><small>${esc(w.title)} · ${esc(authorsText(w))} ✿</small></div></a>`;
+  const open = quoteOpen === q.id, link = `href="#/libro/${w.id}/notas"`;
+  return `<div class="quoteday section${open ? ' open' : ''}"><span class="qmark">“</span><div><a ${link}><p>${esc(q.text.trim())}</p></a><button type="button" class="linkbtn qmore" data-act="quote-more" data-id="${q.id}" aria-expanded="${open}" hidden>${open ? 'Ver menos' : 'Ver más'}</button><a ${link}><small>${esc(w.title)} · ${esc(authorsText(w))} ✿</small></a></div></div>`;
 }
 const MONTH_NAMES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const home = { year: String(new Date().getFullYear()) };
@@ -154,7 +157,7 @@ const FLAME = 'M12.5 2c.5 3.5-1.5 5-3.2 6.9C7.6 10.8 5 13 5 16a7 7 0 0 0 14 0c0-
 /* Se calcula siempre con las fechas de las sesiones: si apuntas una tarde, la racha se recupera. */
 function streakBlock() {
   const read = new Set(DB.all('session').filter(s => DB.get(s.workId)).map(s => s.date));
-  const { best } = streaks(), now = new Date(today() + 'T12:00');
+  const top = streaks(), { best } = top, now = new Date(today() + 'T12:00');
   const day = n => { const d = new Date(now); d.setDate(d.getDate() + n); return d; };
   // Hoy no rompe la racha hasta que acabe el día.
   let current = 0;
@@ -167,7 +170,7 @@ function streakBlock() {
     return `<button type="button" class="sday${n === 0 ? ' now' : ''}${done ? ' done' : ''}"${done ? ` data-act="heat" data-id="${key}"` : ' disabled'} aria-label="${fdate(key)}${done ? ': has leído' : ''}"><span>${'DLMXJVS'[d.getDay()]}</span><i>${done ? flame : ''}</i><span>${d.getDate()}</span></button>`;
   }).join('');
   const toggle = `<button type="button" class="btn small round" data-act="streak-toggle" aria-expanded="${open}" aria-label="${open ? 'Contraer' : 'Desplegar'} la racha">${open ? '▴' : '▾'}</button>`;
-  return `<div class="panel section streak t${tone}${open ? '' : ' closed'}"><div class="stop"><span class="sflame">${flame}</span><div class="stext"><strong>${current}</strong> ${current === 1 ? 'día' : 'días'} de racha<small>Tu mejor racha: ${best} ${best === 1 ? 'día' : 'días'}</small></div>${toggle}</div>${open ? `<div class="sdays">${days}</div>` : ''}</div>`;
+  return `<div class="panel section streak t${tone}${open ? '' : ' closed'}"><div class="stop"><span class="sflame">${flame}</span><div class="stext"><strong>${current}</strong> ${current === 1 ? 'día' : 'días'} de racha<small>Tu mejor racha: ${best} ${best === 1 ? 'día' : 'días'}${streakDates(top)}</small></div>${toggle}</div>${open ? `<div class="sdays">${days}</div>` : ''}</div>`;
 }
 
 function trio() {
@@ -209,11 +212,14 @@ function homeGoal(g, full = false) {
   const chevron = `<button type="button" class="btn small round" data-act="${toggle}" data-id="${g.id}" aria-expanded="${open}" aria-label="${open ? 'Contraer' : 'Desplegar'} el reto">${open ? '▴' : '▾'}</button>`;
   return `<div class="gcard${full ? ' full' : ''}"><div class="gtop"><button type="button" class="gmain" data-act="${full ? toggle : 'see-goal'}" data-id="${g.id}" aria-label="${full ? (open ? 'Contraer' : 'Desplegar') : 'Ver'} el reto ${esc(g.name)}">${ring}<span><b>${esc(g.name)}</b><small>${meta}</small>${full ? `<small class="gdates">${fdate(start)} – ${fdate(end)}</small>` : ''}</span></button><span class="gbtns">${full ? '' : shareBtn('goal', g.id)}${chevron}</span></div>${covers ? `<div class="gcovers">${covers}</div>` : ''}${full ? `<div class="gtools">${shareBtn('goal', g.id)}${end < today() ? btn('repeat-goal', '↻ Repetir reto', g.id, 'small') : ''}${btn('edit-goal', '✎', g.id, 'small round')}${btn('del-goal', '🗑', g.id, 'small round')}</div>` : ''}</div>`;
 }
-/* Preventas en camino: una fila deslizable con la portada y la fecha de salida. */
+/* Fila deslizable de portadas con título y fecha: «En preventa» y «Próximas novedades». */
+const novStrip = cards => `<div class="mstrip novstrip"><button type="button" class="marrow prev" data-strip="-1" aria-label="Anteriores" hidden>‹</button><div class="mcovers">${cards.join('')}</div><button type="button" class="marrow next" data-strip="1" aria-label="Siguientes" hidden>›</button></div>`;
+const novCard = (w, cover, label, tone = '', extra = '') => `<div class="nov"><a href="#/libro/${w.id}" title="${esc(w.title)}">${cover}<h4>${esc(w.title)}</h4><div class="small muted ${tone}">${label}</div></a>${extra}</div>`;
+/* Preventas en camino: la fecha de salida y, si ya ha salido, el botón de recibido. */
 function preorderBlock() {
   const list = preorders(); if (!list.length) return '';
-  const card = x => `<div class="pre-item"><a href="#/libro/${x.w.id}" title="${esc(x.w.title)}">${coverHTML(x.w.title, coverOf(DB.get(x.c.editionId)) || coverOf(mainEdition(x.w)))}</a><small class="${releaseTone(x)}">${x.label.replace(/^(Sal\S+ (?:el|en)) /, '$1<br>')}</small>${x.out ? btn('arrived', 'Ya lo tengo', x.c.id, 'small primary') : ''}</div>`;
-  return `<div class="prebox section"><div class="between"><h3>En preventa</h3><span class="small muted">${list.length} en camino</span></div><div class="mstrip"><button type="button" class="marrow prev" data-strip="-1" aria-label="Anteriores" hidden>‹</button><div class="mcovers">${list.map(card).join('')}</div><button type="button" class="marrow next" data-strip="1" aria-label="Siguientes" hidden>›</button></div></div>`;
+  const card = x => novCard(x.w, coverHTML(x.w.title, coverOf(DB.get(x.c.editionId)) || coverOf(mainEdition(x.w))), x.out ? x.label : x.label.replace(/^Sale (el|en) /, ''), x.out ? 'out' : '', x.out ? btn('arrived', '✓ Ya lo tengo', x.c.id, 'small primary') : '');
+  return `<div class="section between"><h3>En preventa</h3><span class="small muted">${list.length} en camino</span></div>${novStrip(list.map(card))}`;
 }
 /* Libros leídos, un mes por fila. Al tocar un mes, sus portadas crecen. */
 const openMonths = new Set();
@@ -648,8 +654,9 @@ V.diario = () => {
   <div class="month-grid">${['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM'].map(d => `<b>${d}</b>`).join('')}${'<span></span>'.repeat(first)}${Array.from({ length: days }, (_, i) => cell(i + 1)).join('')}</div></div>
   <div class="section between"><h3>${day ? fdate(day) : 'Resumen del mes'}</h3>${day ? btn('day', 'Ver todo el mes', day, 'small') : ''}</div>
   ${dayDone.length ? `<p class="small muted">Terminado: ${dayDone.map(r => esc(DB.get(r.workId).title)).join(', ')}</p>` : ''}
-  ${feed(e)}${n.length ? '<div class="section"><h3>Citas y notas</h3></div>' : ''}${n.map(x => noteHTML(x, true)).join('')}${e.length + n.length ? '' : empty('Páginas en blanco', 'Aquí aparecerán tus sesiones, citas y notas.')}
-  ${timeStats()}</div>`;
+  ${feed(e)}${e.length + n.length ? '' : empty('Páginas en blanco', 'Aquí aparecerán tus sesiones, citas y notas.')}
+  ${timeStats()}
+  ${n.length ? '<div class="section"><h3>Citas y notas</h3></div>' : ''}${n.map(x => noteHTML(x, true)).join('')}</div>`;
 };
 
 /* ---------- Estadísticas ---------- */
@@ -697,13 +704,21 @@ function showBar(i) {
   const books = [...new Set(works)];
   shelfPop(title, books.map(w => ({ w, cover: workCover(w) })));
 }
+/* Días seguidos con sesión. No cuentan las de libros borrados ni las de fechas futuras. */
 function streaks(year = '') {
-  const days = uniq(DB.all('session').map(s => s.date).filter(d => d.startsWith(year))).sort();
-  let best = 0, run = 0, prev = 0;
-  for (const d of days) { const t = Date.parse(d) / 864e5; run = t - prev === 1 ? run + 1 : 1; prev = t; best = Math.max(best, run); }
+  const days = uniq(DB.all('session').filter(s => DB.get(s.workId)).map(s => s.date).filter(d => d && d.startsWith(year) && d <= today())).sort();
+  let best = 0, run = 0, prev = 0, first = '', from = '', to = '';
+  for (const d of days) {
+    const t = Date.parse(d) / 864e5;
+    if (t - prev === 1) run++; else { run = 1; first = d; }
+    prev = t;
+    if (run > best) { best = run; from = first; to = d; }
+  }
   const now = Date.parse(today()) / 864e5;
-  return { best, current: now - prev <= 1 ? run : 0 };
+  return { best, from, to, current: now - prev <= 1 ? run : 0 };
 }
+/* «del 3 mar al 1 may 2024»: el primer año solo si es distinto. */
+const streakDates = ({ best, from, to }) => best < 2 ? '' : ` · del ${from.slice(0, 4) === to.slice(0, 4) ? fdate(from).replace(/ \d{4}$/, '') : fdate(from)} al ${fdate(to)}`;
 /* Anillos: cada parte se puede pulsar para ver sus libros. */
 const DONUT = ['#7f5ea3', '#d9679b', '#8fb4e8', '#c4a8ee', '#f3b9d2', '#b9aec9'];
 const FORMAT_SHORT = ['Físico', 'Ebook', 'Audiolibro'];
@@ -851,6 +866,14 @@ const profile = () => DB.get('pref-profile') || { id: 'pref-profile', type: 'pre
 const profileTabs = on => `<nav class="libtabs profiletabs">${[['', 'Mi perfil'], ['clubs', 'Clubs'], ['ajustes', 'Ajustes']].map(([p, t]) => `<a href="#/perfil${p ? '/' + p : ''}" data-replace class="${p === on ? 'on' : ''}"${p === on ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
 let spentShown = false;
 const wishWorks = () => DB.all('work').filter(isWish).sort((a, b) => a.title.localeCompare(b.title, 'es'));
+/* De más antiguo a más nuevo por la primera lectura terminada (sin fecha de fin, la de inicio). Sin fechas, al final. */
+function byFirstRead(works) {
+  const when = w => {
+    const all = readingsOf(w), done = all.filter(r => r.status === 'Leído');
+    return (done.length ? done : all).map(r => (r.status === 'Leído' && r.finish) || r.start).filter(Boolean).sort()[0] || '~';
+  };
+  return works.map(w => ({ w, at: when(w) })).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0).map(x => x.w);
+}
 const quoteNotes = () => DB.all('note').filter(n => n.kind === 'Cita' && n.text && DB.get(n.workId)).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created);
 function spent(year) {
   return DB.all('copy').filter(c => DB.get(c.workId) && (c.preordered || c.bought || '').startsWith(year) && !['Colaboración', 'Prestado', 'Devuelto', 'Lista de deseos'].includes(c.state)).reduce((a, c) => a + num(c.price), 0);
@@ -873,7 +896,7 @@ function profileView() {
   const blocks = {
     figures: () => `<div class="pfigures"><div><strong>${readCount(read)}</strong><small>${readCount(read) === 1 ? 'libro leído' : 'libros leídos'}</small></div><div><strong class="word">${esc(genre)}</strong><small>género favorito</small></div><div><strong>${best}</strong><small>mejor racha (${best === 1 ? 'día' : 'días'})</small></div></div>`,
     vida: vidaCard,
-    favs: () => { const l = works.filter(w => w.favorite).reverse(); return l.length ? `<div class="section"><h3>Favoritos ♥</h3></div><div class="favrow">${l.map(w => `<a href="#/libro/${w.id}" title="${esc(w.title)}" aria-label="${esc(w.title)}">${workCover(w)}</a>`).join('')}</div>` : ''; },
+    favs: () => { const l = byFirstRead(works.filter(w => w.favorite)); return l.length ? `<div class="section"><h3>Favoritos ♥</h3></div><div class="favrow">${l.map(w => `<a href="#/libro/${w.id}" title="${esc(w.title)}" aria-label="${esc(w.title)}">${workCover(w)}</a>`).join('')}</div>` : ''; },
     wishes: () => row('#/deseos', '♡', 'Lista de deseos', wishWorks().length),
     collabs: () => row('#/colaboraciones', '🤝', 'Colaboraciones recientes', recentCollabs),
     quotes: () => row('#/citas', '❝', 'Mis citas', quoteNotes().length),
@@ -898,7 +921,7 @@ function settingsView() {
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
   ${drivePanel()}
-  <p class="tiny muted">Mi biblioteca · versión 11.25</p>
+  <p class="tiny muted">Mi biblioteca · versión 11.26</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Orden de las pantallas</h3><p class="small muted">Sube, baja u oculta las secciones.</p><div class="row">${btn('organize', 'Organizar Inicio', 'home')}${btn('organize', 'Organizar Perfil', 'profile')}</div></div>
   <div class="panel"><h3>Nombres y etiquetas</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${[...Object.entries(TAXO), ...Object.entries(EDTAXO)].map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
@@ -1113,10 +1136,11 @@ function upcomingList() {
   }).sort((a, b) => a.sort.localeCompare(b.sort) || a.w.title.localeCompare(b.w.title, 'es'));
 }
 const upcomingCard = x => `<a class="book" href="#/libro/${x.w.id}">${workCover(x.w)}<h4>${esc(x.w.title)}</h4><div class="small muted">${x.label}</div></a>`;
+/* En Inicio, las 15 primeras y sin las que ya están en preventa; en «Ver más», todas. */
 function upcomingBlock() {
   const all = upcomingList(); if (!all.length) return '';
-  const dated = all.filter(x => x.sort !== 'z');
-  return `<div class="section between"><h3>Próximas novedades</h3><a class="small" href="#/novedades">Ver más</a></div>${dated.length ? `<div class="recent"><div class="grid">${dated.slice(0, 30).map(upcomingCard).join('')}</div></div>` : '<p class="muted small">Ninguna con fecha anunciada.</p>'}`;
+  const bought = new Set(preorders().map(x => x.w.id)), rest = all.filter(x => !bought.has(x.w.id)), dated = rest.filter(x => x.sort !== 'z');
+  return `<div class="section between"><h3>Próximas novedades</h3><a class="small" href="#/novedades">Ver más</a></div>${dated.length ? novStrip(dated.slice(0, 15).map(x => novCard(x.w, workCover(x.w), x.label))) : `<p class="muted small">${rest.length ? 'Ninguna con fecha anunciada.' : 'Las que esperas ya están en preventa.'}</p>`}`;
 }
 V.novedades = () => {
   const all = upcomingList();

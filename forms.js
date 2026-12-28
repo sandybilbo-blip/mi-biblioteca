@@ -333,7 +333,19 @@ function addBook(preset = {}) {
       m.querySelector(`[data-picker=${k}]`).set([...mine, ...added[k]].join(', '));
     }
   };
-  ['saga', 'isSaga'].forEach(n => el(n).addEventListener('change', fillFromSaga));
+  // Idioma y editorial, los del último tomo que los tenga. Lo escrito a mano o traído del buscador no se toca.
+  const fromSaga = { language: '', publisher: '' };
+  const fillEdition = () => {
+    const books = el('isSaga').checked && el('saga').value ? sagaBooks(norm(el('saga').value)) : [];
+    const last = [...books.filter(w => sagaOrder(w) < 1e9).reverse(), ...books.filter(w => sagaOrder(w) === 1e9)];
+    for (const k of Object.keys(fromSaga)) {
+      if (el(k).value && el(k).value !== fromSaga[k]) continue;
+      const next = last.flatMap(w => [mainEdition(w), ...editionsOf(w)]).map(e => e?.[k]).find(Boolean) || '';
+      if (next !== el(k).value) m.querySelector(`[data-picker=${k}]`).set(next);
+      fromSaga[k] = el(k).value;
+    }
+  };
+  ['saga', 'isSaga'].forEach(n => el(n).addEventListener('change', () => { fillFromSaga(); fillEdition(); }));
   const run = async () => {
     const q = $('#q', m).value.trim(); if (!q) return;
     $('#go', m).disabled = true; $('#results', m).innerHTML = ''; $('#status', m).textContent = 'Buscando…';
@@ -348,7 +360,8 @@ function addBook(preset = {}) {
         b.onclick = () => {
           found = d;
           for (const k of [...(el('existing').value ? [] : ['title']), 'year', 'published', 'pages', 'isbn', 'cover']) m.querySelector(`[name="${k}"]`).value = d[k] || '';
-          for (const k of ['publisher', 'language']) m.querySelector(`[data-picker=${k}]`).set(d[k] || '');
+          for (const k of ['publisher', 'language']) { fromSaga[k] = ''; m.querySelector(`[data-picker=${k}]`).set(d[k] || ''); }
+          fillEdition();
           if (d.authors.length && !el('existing').value) m.querySelector('[data-picker=authors]').set(d.authors.join(', '));
           $('#results', m).innerHTML = ''; $('#status', m).textContent = 'Datos añadidos abajo. Revisa que sean los de tu edición y guarda.';
         };

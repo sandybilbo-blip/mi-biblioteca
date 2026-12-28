@@ -42,7 +42,7 @@ const App = {
     const section = { deseos: 'perfil', citas: 'perfil', vida: 'perfil', libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
     $('#rateBtn').hidden = section !== 'biblioteca' || page === 'libro';
-    Trail.apply(); fitRecent(); scrollTo(0, y); Timer.draw(); bindHidePanel(); showToday();
+    Trail.apply(); fitRecent(); fitQuote(); scrollTo(0, y); Timer.draw(); bindHidePanel(); showToday();
   }
 };
 
@@ -60,6 +60,14 @@ function fitRecent() {
   });
 }
 addEventListener('resize', fitRecent);
+/* El «Ver más» de la cita del día, solo si no cabe entera. */
+function fitQuote() {
+  const box = document.querySelector('.quoteday'), more = box?.querySelector('.qmore'); if (!more) return;
+  const p = box.querySelector('p'), open = box.classList.contains('open');
+  box.classList.remove('open'); more.hidden = p.scrollHeight <= p.clientHeight + 2; box.classList.toggle('open', open);
+}
+addEventListener('resize', fitQuote);
+document.fonts?.addEventListener('loadingdone', fitQuote);
 /* «¿Qué leo ahora?» enseña más o menos propuestas según el ancho de la ventana. */
 addEventListener('resize', () => { const shown = document.querySelector('.pickcard[data-n]'); if (shown && +shown.dataset.n !== pickCount() && !document.querySelector('.back')) App.refresh(); });
 
@@ -127,6 +135,7 @@ const ACTIONS = {
   'vida-month': i => pickVidaMonth(+i),
   'vida-duel': key => playDuel(key),
   'see-goal': id => { const open = store.get('openGoals', []); if (!open.includes(id)) store.set('openGoals', [...open, id]); location.hash = '#/retos'; },
+  'quote-more': id => { quoteOpen = quoteOpen === id ? '' : id; App.refresh(); },
   'streak-toggle': () => { store.set('streakOpen', !store.get('streakOpen', true)); App.refresh(); },
   'saga-review': () => {
     for (const box of $$('[data-closed]')) if (box.checked) { const x = sagaInfo(box.dataset.closed); DB.put({ ...sagaRecord(x.name), closed: x.total, dropped: false }); }
