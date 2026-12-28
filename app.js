@@ -84,15 +84,30 @@ const ACTIONS = {
   'org-send': () => sendLayout(),
   'collab-cancel': id => {
     const c = DB.get(id), off = !!c.collabCancel;
-    const set = () => { DB.put({ ...DB.get(id), collabCancel: !off }); App.refresh(); toast(off ? 'Colaboración recuperada.' : 'Colaboración cancelada.'); };
+    const set = () => { DB.put({ ...DB.get(id), collabCancel: !off }); collabUI.menu = ''; App.refresh(); toast(off ? 'Colaboración recuperada.' : 'Colaboración cancelada.'); };
     if (off) return set();
     ask('¿Cancelar esta colaboración?\n\nEl libro se queda como está y podrás recuperarla.', { title: 'Colaboración', yes: 'Cancelar colaboración', no: 'Volver', icon: '🤝' }).then(ok => { if (ok) set(); });
+  },
+  'collab-tab': id => { Object.assign(collabUI, { tab: id, late: false, menu: '' }); App.refresh(); },
+  'collab-late': () => { collabUI.late = !collabUI.late; collabUI.menu = ''; App.refresh(); },
+  'collab-more': id => { collabUI.menu = collabUI.menu === id ? '' : id; App.refresh(); },
+  'collab-site': (id, el) => {
+    const c = DB.get(id), k = el.dataset.v, before = collabState(c);
+    const next = DB.put({ ...c, [k]: !c[k] }); App.refresh();
+    if (before !== 'Completada' && collabState(next) === 'Completada') toast('Colaboración completada.');
+    else if (before === 'Completada' && collabState(next) !== 'Completada') { collabUI.menu = ''; App.refresh(); toast('Vuelve a estar pendiente.'); }
+  },
+  'collab-undo': id => { DB.put({ ...DB.get(id), collabIg: false, collabBlog: false, collabDone: false, collabWhere: '' }); collabUI.menu = ''; App.refresh(); toast('Vuelve a estar pendiente.'); },
+  'collab-read': id => {
+    const c = DB.get(id); editReading(DB.get(c.workId));
+    const sel = document.querySelector('.back [name=editionId]');
+    if (sel && DB.get(c.editionId)) { sel.value = c.editionId; sel.dispatchEvent(new Event('change', { bubbles: true })); }
   },
   'collab-done': id => {
     const c = DB.get(id);
     if (c.collabDone) { DB.put({ ...c, collabDone: false, collabWhere: '' }); App.refresh(); return toast('Vuelve a estar pendiente.'); }
     formModal('Colaboración completada', [['where', '¿Dónde la has publicado? (opcional)', 'text', { full: true, suggest: ['TikTok', 'Goodreads', 'Amazon', 'NetGalley', 'YouTube', ...allOf('copy', 'collabWhere')] }]], {}, v => {
-      DB.put({ ...DB.get(id), collabDone: true, collabCancel: false, collabWhere: v.where }); toast('Colaboración completada.');
+      DB.put({ ...DB.get(id), collabDone: true, collabCancel: false, collabWhere: v.where }); collabUI.menu = ''; toast('Colaboración completada.');
     }, { save: 'Marcar completada' });
   },
   'club-new': () => newClub(),
@@ -168,6 +183,8 @@ const ACTIONS = {
   },
   wish: id => addWish(DB.get(id)),
   'got-it': id => gotIt(DB.get(id)),
+  preorder: id => addPreorder(DB.get(id)),
+  arrived: id => preorderArrived(DB.get(id)),
   manage: key => manageList(key),
   'add-note': id => editNote(null, id && DB.get(id)),
   'edit-note': id => editNote(DB.get(id)),
@@ -200,7 +217,6 @@ const ACTIONS = {
     else { const [y, m] = reading_.month.split('-').map(Number); reading_.month = today(new Date(y, m - 1 + +step, 1)).slice(0, 7); }
     App.refresh();
   },
-  'collab-view': id => { store.set('collabView', id); App.refresh(); },
   'del-goal': id => confirmDo('¿Eliminar este objetivo?', () => DB.remove(id)),
   month: step => { const [y, m] = diary.month.split('-').map(Number); diary.month = today(new Date(y, m - 1 + +step, 1)).slice(0, 7); diary.day = ''; App.refresh(); },
   day: id => { diary.day = diary.day === id ? '' : id; App.refresh(); },
@@ -234,10 +250,12 @@ function bind() {
         return;
       }
     }
-    const tab = e.target.closest('a[data-replace]'); if (tab) { e.preventDefault(); history.replaceState(null, '', tab.hash); App.refresh(); }
+    const tab = e.target.closest('a[data-replace]'); if (tab) { e.preventDefault(); openFolds.clear(); history.replaceState(null, '', tab.hash); App.refresh(); }
   });
   const view = $('#view');
   view.addEventListener('input', e => {
+    const fold = e.target.closest('.tfold');
+    if (fold) { fold.classList.toggle('has', !!e.target.value.trim()); $('small', fold).textContent = foldPreview(e.target.value); }
     if (e.target.dataset.lib === 'q') { lib.q = e.target.value; $('#libResults').innerHTML = libResults(); }
     if ('size' in e.target.dataset) { store.set('size', +e.target.value); document.documentElement.style.setProperty('--cover', e.target.value + 'px'); }
   });
@@ -258,7 +276,7 @@ function bind() {
     if (d.text) DB.put({ ...DB.get(d.id), [d.text]: t.value });
     if (d.check) { DB.put({ ...DB.get(d.id), [d.check]: t.checked }); if (d.check.startsWith('collab')) App.refresh(); }
     if ('sagafilter' in d) { sagaFilter = t.value; App.refresh(); }
-    if ('collabfilter' in d) { collabFilter[d.collabfilter] = t.value; App.refresh(); }
+    if ('collabfrom' in d) { collabUI.from = t.value; App.refresh(); }
     if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
     if ('import' in d && t.files[0]) {
@@ -273,7 +291,7 @@ function bind() {
     try { await Sync.login(f.url.value, f.key.value, f.email.value, f.password.value); App.refresh(); toast(Sync.status); }
     catch (err) { button.disabled = false; ask(err.message, { title: 'Sincronización', yes: 'Entendido', info: true }); }
   });
-  view.addEventListener('toggle', e => { if (e.target.matches('.cancelfold')) store.set('cancelOpen', e.target.open); }, true);
+  view.addEventListener('toggle', e => { if (e.target.isConnected && e.target.matches('.tfold')) openFolds[e.target.open ? 'add' : 'delete'](e.target.dataset.fold); }, true);
   view.addEventListener('rated', e => {
     const reading = e.target.closest('[data-reading]');
     if (reading) {
@@ -286,7 +304,7 @@ function bind() {
     if (box && e.detail.name === 'work') { DB.put({ ...DB.get(box.dataset.work), rating: e.detail.value, ratingCleared: !e.detail.value }); App.refresh(); }
   });
   $('.nav').addEventListener('click', e => { if (e.target.closest('a')) Trail.stack = []; });
-  addEventListener('hashchange', () => { if (organizing && location.hash !== SCREENS[organizing].hash) organizing = ''; $$('.back').forEach(m => m.close()); App.refresh(); scrollTo(0, 0); });
+  addEventListener('hashchange', () => { openFolds.clear(); if (organizing && location.hash !== SCREENS[organizing].hash) organizing = ''; $$('.back').forEach(m => m.close()); App.refresh(); scrollTo(0, 0); });
   addEventListener('online', () => Sync.run());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) Sync.run(); });
 }

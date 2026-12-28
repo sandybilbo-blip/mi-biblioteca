@@ -180,6 +180,14 @@ function fieldHTML([key, label, type = 'text', opts = {}], v) {
   const dl = opts.suggest ? `<datalist id="dl-${key}">${uniq(opts.suggest).map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : '';
   return `<label${full}>${label}<input name="${key}" type="${type}" value="${esc(v)}"${dl ? ` list="dl-${key}"` : ''}${opts.required ? ' required' : ''}${type === 'number' ? ' min="0" step="any"' : ''} placeholder="${esc(opts.placeholder || '')}">${dl}</label>`;
 }
+/* Al cambiar de ventana se cierran las listas; al volver, el navegador devuelve el foco a la casilla y eso no debe abrirlas. */
+let leftFrom = null;
+addEventListener('blur', () => {
+  leftFrom = document.activeElement;
+  $$('.droplist').forEach(d => { d.hidden = true; d.closest('.field')?.classList.remove('open'); });
+  $$('.editionlist').forEach(d => d.hidden = true);
+});
+const cameBack = input => { const back = leftFrom === input; leftFrom = null; return back; };
 /* Elegir de lo que ya existe (uno o varios) o crear uno nuevo. Guarda texto separado por comas. */
 function initPicker(box, suggestions, { comma = true } = {}) {
   const sep = comma ? ', ' : '\u001f', split = s => comma ? list(s) : uniq(String(s || '').split(sep).map(x => x.trim()));
@@ -193,7 +201,8 @@ function initPicker(box, suggestions, { comma = true } = {}) {
     q.value = ''; write(single || one ? [parts[0]] : [...values(), ...parts]);
   };
   const drop = $('.droplist', box);
-  const open = show => { drop.hidden = !show; box.classList.toggle('open', show); };
+  let openedAt = 0, pressed = true;
+  const open = show => { if (show && drop.hidden) openedAt = performance.now(); drop.hidden = !show; box.classList.toggle('open', show); };
   const draw = () => {
     const chosen = values(), has = new Set(chosen.map(norm)), text = q.value.trim();
     const matches = all().filter(o => !has.has(norm(o)) && norm(o).includes(norm(text)));
@@ -217,9 +226,12 @@ function initPicker(box, suggestions, { comma = true } = {}) {
   };
   /* Tras elegir: en las de un valor se cierra; en las de varios, la lista se esconde y el cursor se queda. */
   const chosenOne = () => { open(false); if (!single && !one) { if (document.activeElement !== q) q.focus(); open(false); } };
+  // Una pulsación solo elige si la lista ya estaba a la vista antes de pulsar.
+  box.addEventListener('pointerdown', () => { pressed = !drop.hidden && performance.now() - openedAt > 250; }, true);
   box.addEventListener('pointerdown', e => { if (e.target !== q && !e.target.closest('.flabel')) e.preventDefault(); });
   box.addEventListener('click', e => {
     const on = e.target.closest('[data-on]'), off = e.target.closest('[data-off]');
+    if (e.detail && !pressed && (on || e.target.closest('.pick-new'))) return;
     if (off) return write(values().filter(o => o !== off.dataset.off));
     if (on) add(on.dataset.on);
     else if (e.target.closest('.pick-new')) add(q.value);
@@ -227,7 +239,7 @@ function initPicker(box, suggestions, { comma = true } = {}) {
     else return;
     chosenOne();
   });
-  q.addEventListener('focus', () => { draw(); open(true); });
+  q.addEventListener('focus', () => { if (cameBack(q)) return; draw(); open(true); });
   q.addEventListener('input', () => { draw(); open(true); });
   q.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }

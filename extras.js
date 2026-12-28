@@ -21,12 +21,12 @@ function sagaNext(name) {
 }
 /* Extras sin leer que van antes del tomo propuesto. */
 const extrasBefore = w => !w.saga || isExtra(w) || sagaOrder(w) === 1e9 ? [] : DB.all('work')
-  .filter(x => x.saga && norm(x.saga) === norm(w.saga) && isExtra(x) && sagaOrder(x) < sagaOrder(w) && !wasRead(x) && statusOf(x) === 'Pendiente' && !isWish(x))
+  .filter(x => x.saga && norm(x.saga) === norm(w.saga) && isExtra(x) && sagaOrder(x) < sagaOrder(w) && !wasRead(x) && statusOf(x) === 'Pendiente' && !isWish(x) && !isPreorder(x))
   .sort((a, b) => sagaOrder(a) - sagaOrder(b));
 function pickBase() {
   const cache = new Map();
   const nextOf = name => { const k = norm(name); if (!cache.has(k)) cache.set(k, sagaNext(name)?.id); return cache.get(k); };
-  return DB.all('work').filter(w => statusOf(w) === 'Pendiente' && !isWish(w) && isOut(w) && (!w.saga || nextOf(w.saga) === w.id));
+  return DB.all('work').filter(w => statusOf(w) === 'Pendiente' && !isWish(w) && !isPreorder(w) && isOut(w) && (!w.saga || nextOf(w.saga) === w.id));
 }
 const pickPool = (base = pickBase()) => base.filter(w => (!pick.genre || (w.genres || []).includes(pick.genre)) && (!pick.tag || (w.tags || []).includes(pick.tag))
   && (!pick.short || (pagesOf(w) && pagesOf(w) <= 300)));

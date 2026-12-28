@@ -2,17 +2,18 @@
 'use strict';
 const allOf = (type, key) => DB.all(type).flatMap(r => [].concat(r[key] || []));
 
+const preorderField = ['preordered', 'Fecha de la preventa', 'date'];
 const buyFields = [['bought', 'Fecha de adquisición', 'date'], ['price', 'Precio (€)', 'number'], ['shop', 'Lugar de compra']];
 const isDigital = e => [FORMATS[1], FORMATS[2]].includes(e?.format);
 /* Qué se pide según el formato, el estado de posesión y si es colaboración. */
 const OWNED = ['En propiedad', 'Vendido', 'Regalado', 'Perdido'];
 function copyRules(state, digital, checked) {
-  const owned = OWNED.includes(state), implied = state === 'Colaboración', borrowed = ['Prestado', 'Devuelto'].includes(state);
+  const owned = OWNED.includes(state), implied = state === 'Colaboración', borrowed = ['Prestado', 'Devuelto'].includes(state), pre = state === 'En preventa';
   const collab = implied || !!checked, copy = !!state && state !== 'Lista de deseos';
   return {
-    collab,
+    collab, pre,
     bought: owned || implied || borrowed,
-    money: owned && !(collab && !digital),
+    money: pre || (owned && !(collab && !digital)),
     binding: copy && !digital,
     platform: copy && digital && !implied,
     dateLabel: collab ? 'Fecha en que lo recibiste' : borrowed ? 'Fecha en que te lo prestaron' : 'Fecha de adquisición'
@@ -45,7 +46,8 @@ function stateOptions(sel, digital, answer, { full = false, keep, reset = false,
   sel.all ||= [...sel.options].map(o => [o.value, o.text]);
   // Un ebook que no es colaboración no crea ejemplar salvo que se elija.
   const fallback = answer && digital ? 'Colaboración' : ebook && !full && answer === false ? '' : 'En propiedad';
-  const fits = v => v === keep || (answer ? (digital ? v === 'Colaboración' : full ? v !== 'Colaboración' : v === 'En propiedad') : v !== 'Colaboración');
+  // En una colaboración no hay preventa.
+  const fits = v => v === keep || (answer && v === 'En preventa' ? false : answer ? (digital ? v === 'Colaboración' : full ? v !== 'Colaboración' : v === 'En propiedad') : v !== 'Colaboración');
   const current = reset ? fallback : sel.value;
   sel.innerHTML = sel.all.filter(([v]) => fits(v)).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
   sel.value = fits(current) ? current : fallback;
@@ -55,7 +57,7 @@ function applyRules(m, digital) {
   const answered = m.collabAnswer() !== null, r = copyRules(sel.value, digital, box.checked);
   const show = (n, on) => { const el = m.querySelector(`[name="${n}"]`) || m.querySelector(`[data-picker="${n}"]`); if (el) el.closest('label, .field').hidden = !on; };
   sel.closest('label').hidden = !answered;
-  show('bought', answered && r.bought); show('price', answered && r.money); show('shop', answered && r.money);
+  show('preordered', answered && (r.pre || (sel.value === 'En propiedad' && m.hadPreorder))); show('bought', answered && r.bought); show('price', answered && r.money); show('shop', answered && r.money);
   show('binding', answered && r.binding); show('platform', answered && r.platform);
   collabFields().slice(1).forEach(([k]) => show(k, answered && r.collab));
   const date = m.querySelector('[name=bought]');
@@ -65,7 +67,7 @@ function applyRules(m, digital) {
 function copyData(v, state, digital) {
   const r = copyRules(state, digital, v.collab);
   return {
-    bought: r.bought ? v.bought : '', price: r.money ? v.price : '', shop: r.money ? v.shop : '',
+    preordered: r.pre ? v.preordered : '', bought: r.bought ? v.bought : '', price: r.money ? v.price : '', shop: r.money ? v.shop : '',
     binding: r.binding ? v.binding : '', platform: r.platform ? v.platform : '',
     extra: r.collab ? { ...Object.fromEntries(collabFields().map(([k]) => [k, v[k]])), collab: true } : { collab: false }
   };
@@ -97,7 +99,7 @@ function collabState(c) {
   if (c.collabIg || c.collabBlog || c.collabDone) return 'Completada';
   if (c.collabCancel || collabAuto(c)) return 'Cancelada';
   const read = DB.where('reading', 'workId', c.workId).map(r => r.status);
-  return read.includes('Leído') ? 'Falta reseña' : read.includes('Leyendo') ? 'Leyendo' : 'Por leer';
+  return read.includes('Leído') ? 'Falta reseña' : read.includes('Leyendo') || read.includes('En pausa') ? 'Leyendo' : 'Por leer';
 }
 /* Sin fecha de publicación o con fecha futura (un año ya pasado cuenta como publicado). */
 function collabUnpublished(c) {
@@ -128,10 +130,11 @@ function migrateCollab() {
   for (const r of DB.all('reading').filter(r => r.status === 'Abandonado' && r.finish)) DB.put({ ...r, finish: '', finishAuto: false });
   for (const r of DB.all('reading').filter(r => (r.status === 'Leyendo' || r.status === 'En pausa') && DB.get(r.workId))) initialSession(r.id);
 }
-/* Huella retirada: se quita de los libros que la tenían. Con updatedAt + 1 no pisa cambios más nuevos de otro dispositivo. */
+/* Huellas retiradas o con otra cara: se corrigen en los libros que las tenían. Con updatedAt + 1 no pisa cambios más nuevos de otro dispositivo. */
 function dropOldEmotion() {
-  const old = x => x.includes('Me ha dejado en paz');
-  const changed = DB.all('work').filter(w => (w.emotions || []).some(old)).map(w => ({ ...w, emotions: w.emotions.filter(x => !old(x)), updatedAt: (w.updatedAt || 0) + 1, dirty: 1 }));
+  const old = x => x.includes('Me ha dejado en paz') || x.includes('Me ha sorprendido') || x.startsWith('😶');
+  const fix = list => uniq(list.map(x => x.startsWith('😶') && x.includes('sin palabras') ? '😮 Me ha dejado sin palabras' : x).filter(x => !old(x)));
+  const changed = DB.all('work').filter(w => (w.emotions || []).some(old)).map(w => ({ ...w, emotions: fix(w.emotions), updatedAt: (w.updatedAt || 0) + 1, dirty: 1 }));
   if (changed.length) DB.write(changed);
 }
 /* La plataforma escrita en una edición digital pasa a sus ejemplares (los de colaboración no la llevan). */
@@ -228,7 +231,8 @@ function editionPicker(m) {
   };
   check.addEventListener('change', byCheck);
   input.addEventListener('input', () => { if (value.value) { choose(''); m.querySelector('[name=title]').value = ''; m.querySelector('[data-picker=authors]').set(''); } search(); });
-  input.addEventListener('focus', () => { if (!value.value) search(); });
+  input.addEventListener('focus', () => { if (!cameBack(input) && !value.value) search(); });
+  input.addEventListener('click', () => { if (found.hidden && !value.value) search(); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); found.querySelector('[data-id]')?.click(); } });
   found.addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) choose(b.dataset.id); });
   if (value.value) { check.checked = true; input.value = ''; }
@@ -241,8 +245,8 @@ function addBook(preset = {}) {
   const basic = [
     ...workFields().slice(0, 2),
     ['format', 'Formato', 'select', { options: FORMATS }],
-    ['own', '¿Lo tienes?', 'select', { full: true, options: ['En propiedad', 'Colaboración', 'Lista de deseos', 'Prestado', 'Devuelto', ['', 'No registrar ejemplar']] }],
-    ...buyFields, editionFields().find(f => f[0] === 'binding'), platformField(),
+    ['own', '¿Lo tienes?', 'select', { full: true, options: ['En propiedad', 'En preventa', 'Colaboración', 'Lista de deseos', 'Prestado', 'Devuelto', ['', 'No registrar ejemplar']] }],
+    preorderField, ...buyFields, editionFields().find(f => f[0] === 'binding'), platformField(),
     ...collabFields(),
     ['status', 'Lectura', 'select', { options: STATUS }],
     ['start', 'Empecé a leerlo (si lo sabes)', 'date'], ['sameDay', 'Terminado el mismo día', 'checkbox'], ['finish', 'Lo terminé (si lo sabes)', 'date'],
@@ -421,10 +425,10 @@ function deleteWork(w) {
   });
 }
 function editEdition(w, e) {
-  const own = ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'Colaboración', 'Lista de deseos', 'Devuelto', ['', 'No registrar ejemplar']] }];
+  const own = ['own', '¿Lo tienes?', 'select', { options: ['En propiedad', 'En preventa', 'Colaboración', 'Lista de deseos', 'Devuelto', ['', 'No registrar ejemplar']] }];
   const all = editionFields(), format0 = all.find(f => f[0] === 'format');
   // Al añadir: primero formato y colaboración, después lo del ejemplar y por último la edición.
-  const fields = e ? all : [all[0], format0, [own[0], own[1], own[2], { ...own[3], full: true }], ...buyFields, platformField(), ...collabFields(), ...all.slice(1).filter(f => f !== format0)];
+  const fields = e ? all : [all[0], format0, [own[0], own[1], own[2], { ...own[3], full: true }], preorderField, ...buyFields, platformField(), ...collabFields(), ...all.slice(1).filter(f => f !== format0)];
   const main = mainEdition(w), source = coverOf(main) ? (main.cover ? main.id : main.coverFrom) : '';
   let fresh = !source;
   const m = formModal(e ? 'Editar edición' : 'Añadir edición', fields, e || { own: 'En propiedad' }, v => {
@@ -512,7 +516,7 @@ function editCopy(e, c) {
     ['state', 'Estado de posesión', 'select', { options: OWN }],
     ['location', 'Ubicación (Sala > Mueble > Balda)', 'text', { suggest: ubicaciones().map(l => l.path), placeholder: 'Salón > Estantería grande > Balda 3' }],
     ['position', 'Posición / detalle'], ['condition', 'Conservación', 'select', { options: [['', 'Sin indicar'], 'Como nuevo', 'Muy bueno', 'Bueno', 'Usado', 'Deteriorado'] }],
-    ['bought', 'Fecha de adquisición', 'date'], ['price', 'Precio (€)', 'number'], ['shop', 'Lugar de compra'], editionFields().find(f => f[0] === 'binding'), platformField(),
+    preorderField, ...buyFields, editionFields().find(f => f[0] === 'binding'), platformField(),
     ...collabFields(),
     ['loanTo', 'Prestado a'], ['loanDate', 'Fecha del préstamo', 'date'], ['loanDue', 'Devolución prevista', 'date'], ['loanBack', 'Devuelto el', 'date'],
     ['tags', 'Etiquetas (para listas, con comas)', 'text', { full: true, suggest: allOf('copy', 'tags') }],
@@ -521,6 +525,8 @@ function editCopy(e, c) {
     if (!askCollab(m)) return false;
     v.tags = list(v.tags);
     const { extra, binding, ...data } = copyData(v, v.state, isDigital(e));
+    // Al pasar a «En propiedad» se conserva la fecha de la preventa.
+    if (v.state === 'En propiedad' && m.hadPreorder) data.preordered = v.preordered;
     Object.assign(v, data, extra);
     if (!isDigital(e)) delete v.platform;
     // La encuadernación es de la edición: solo se cambia si estaba a la vista.
@@ -531,7 +537,12 @@ function editCopy(e, c) {
     DB.put({ ...c, ...v, type: 'copy', editionId: e.id, workId: e.workId, photos });
   });
   const sel = m.querySelector('[name=state]');
-  const byState = () => applyRules(m, isDigital(e));
+  m.hadPreorder = !!c?.preordered || c?.state === 'En preventa';
+  const byState = () => {
+    applyRules(m, isDigital(e));
+    const date = m.querySelector('[name=bought]');
+    if (c?.state === 'En preventa' && sel.value === 'En propiedad' && !date.value) date.value = today();
+  };
   // Al editar se conserva el estado que ya tenía, aunque se salga de lo habitual.
   const states = reset => { stateOptions(sel, isDigital(e), m.collabAnswer(), { full: true, keep: reset ? undefined : c?.state, reset: reset && !c }); byState(); };
   collabChoice(m, w => sel.closest('label').before(w), c ? !!(c.collab || c.state === 'Colaboración') : null, () => states(true));
@@ -711,14 +722,14 @@ function celebrate(readingId, { tomes = null, then = null } = {}) {
   <div class="feels">${EMOTIONS.map(x => `<button type="button" class="feel${felt.has(x) ? ' on' : ''}" data-feel="${esc(x)}" aria-pressed="${felt.has(x)}" aria-label="${esc(x.slice(x.indexOf(' ') + 1))}" title="${esc(x.slice(x.indexOf(' ') + 1))}">${x.split(' ')[0]}</button>`).join('')}</div>
   <p class="feelnames" aria-live="polite">${esc(names())}</p>
   <button type="button" class="addreview" data-review>✎ ${w.review ? 'Ver o editar mi reseña' : 'Añadir reseña'}</button>
-  <div class="reviewbox" hidden><textarea rows="5" aria-label="Mi reseña" placeholder="Qué te ha parecido…">${esc(w.review)}</textarea><label class="check small"><input type="checkbox" data-spoiler${w.spoiler ? ' checked' : ''}> Contiene spoilers</label></div>
+  <div class="reviewbox" hidden><textarea rows="5" aria-label="Mi reseña" placeholder="Qué te ha parecido…">${esc(w.review)}</textarea></div>
   <div class="done-btns"><button type="button" class="btn primary" data-save>Guardar</button>${partial ? '' : '<button type="button" class="linkbtn" data-image>Guardar y crear imagen</button>'}</div></div>`, { onClose: () => then && setTimeout(then, 250) });
   $('.modal', m).classList.add('donemodal');
   petals(m);
   const save = () => {
     const previous = num(DB.get(readingId).rating);
     const text = $('textarea', m).value.trim(), work = DB.get(w.id);
-    DB.put({ ...work, emotions: [...felt], review: text, spoiler: $('[data-spoiler]', m).checked });
+    DB.put({ ...work, emotions: [...felt], review: text });
     if (mode === 'vols') {
       setRateMode(w.id, 'vols');
       $$('.donetome', m).forEach(row => { const v = num($('.rate', row).dataset.value); if (v) rateTome(w.id, row.dataset.tome, v); });
@@ -913,7 +924,7 @@ function showSaga(key) {
     if (status === 'Leyendo' || status === 'En pausa') return [status, 'now'];
     if (next && w.id === next.id && isOut(w)) return ['Te toca', 'next'];
     if (!isOut(w)) { const d = editionsOf(w).map(e => e.published).filter(x => x > today()).sort()[0]; return [d ? 'Sale ' + shortDate(d) : 'Sin publicar', 'off']; }
-    return [status === 'Pendiente' ? (isWish(w) ? 'En deseos' : 'Pendiente') : status, 'off'];
+    return [status === 'Pendiente' ? (isWish(w) ? 'En deseos' : isPreorder(w) ? 'En preventa' : 'Pendiente') : status, 'off'];
   };
   const counted = books.filter(w => !isExtra(w)), total = info.total, read = info.read;
   const state = dropped ? 'Abandonada' : info.state === 'done' ? 'Terminada' : done ? 'Marcada como terminada' : '';
@@ -985,7 +996,7 @@ function editNote(n, w) {
   formModal(n ? 'Editar anotación' : 'Nueva anotación', [
     ['workId', 'Libro', 'select', { full: true, options: [['', 'Sin libro (diario general)'], ...DB.all('work').map(x => [x.id, x.title])] }],
     ['kind', 'Tipo', 'select', { options: ['Cita', 'Nota', 'Recuerdo'] }], ['date', 'Fecha', 'date'],
-    ['page', 'Página o capítulo'], ['spoiler', 'Contiene spoilers', 'checkbox'], ['text', 'Texto', 'textarea', { rows: 6 }]
+    ['page', 'Página o capítulo'], ['text', 'Texto', 'textarea', { rows: 6 }]
   ], n || { workId: w?.id || '', kind: 'Cita', date: today() }, v => {
     if (!v.text) { toast('Escribe algo antes de guardar.'); return false; }
     DB.put({ ...n, ...v, type: 'note' });
@@ -1278,5 +1289,40 @@ function gotIt(w) {
     const e = wish ? DB.get(wish.editionId) : mainEdition(w) || DB.put({ type: 'edition', workId: w.id, format: FORMATS[0] });
     DB.put({ photos: [], tags: [], ...wish, ...v, type: 'copy', editionId: e.id, workId: w.id, state: 'En propiedad' });
     toast('Añadido a tus libros');
+  });
+}
+
+/* ---------- preventas ---------- */
+/* Cuándo sale la edición comprada: con día, solo con año o sin fecha. */
+function releaseOf(c) {
+  const e = DB.get(c.editionId), w = DB.get(c.workId), main = w && mainEdition(w);
+  const date = e?.published || main?.published, year = String(e?.year || main?.year || ''), now = today();
+  if (date) return date <= now ? { out: true, sort: '0' + date, label: 'Salió el ' + fdate(date) } : { sort: '1' + date, label: 'Sale el ' + fdate(date) };
+  if (num(year)) return num(year) < num(now.slice(0, 4)) ? { out: true, sort: '0' + year, label: 'Salió en ' + year } : { sort: '1' + year + '-99', label: 'Sale en ' + year };
+  return { none: true, sort: '2', label: 'Sin fecha' };
+}
+const releaseTone = x => x.out ? 'out' : x.none ? 'none' : 'soon';
+const preorders = () => DB.all('copy').filter(c => c.state === 'En preventa' && DB.get(c.workId)).map(c => ({ c, w: DB.get(c.workId), ...releaseOf(c) })).sort((a, b) => a.sort.localeCompare(b.sort) || a.w.title.localeCompare(b.w.title, 'es'));
+/* Apuntar una preventa desde la ficha o desde la lista de deseos. */
+function addPreorder(w) {
+  const wish = DB.where('copy', 'workId', w.id).find(c => c.state === 'Lista de deseos');
+  const e0 = (wish && DB.get(wish.editionId)) || mainEdition(w);
+  formModal('Comprado en preventa', [preorderField, ['published', 'Fecha de salida (si la sabes)', 'date'], ...buyFields.slice(1)], { preordered: today(), published: e0?.published || '' }, ({ published, ...v }) => {
+    const e = e0 || DB.put({ type: 'edition', workId: w.id, format: FORMATS[0] });
+    if (published !== (e.published || '')) DB.put({ ...e, published, ...(published ? { year: published.slice(0, 4) } : {}) });
+    DB.put({ photos: [], tags: [], ...wish, ...v, type: 'copy', editionId: e.id, workId: w.id, state: 'En preventa' });
+    toast('Preventa apuntada');
+  });
+}
+/* Ha llegado: pasa a «En propiedad» con la fecha de hoy, que se puede cambiar. */
+function preorderArrived(c) {
+  const w = DB.get(c.workId), e = DB.get(c.editionId);
+  const m = modal('¡Ya ha llegado!', `<p class="done-sub">${esc(w.title)} · ${esc(authorsText(w))}</p><div class="done-cover">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</div><form><label>Fecha de adquisición<input type="date" name="bought" value="${today()}"></label><div class="done-btns"><button class="btn primary">Guardar en mi biblioteca</button><button type="button" class="linkbtn" data-close>Todavía no</button></div></form>`);
+  $('.modal', m).classList.add('arrivemodal');
+  $('form', m).addEventListener('submit', ev => {
+    ev.preventDefault();
+    const bought = $('[name=bought]', m).value || today();
+    DB.put({ ...DB.get(c.id), state: 'En propiedad', bought });
+    m.close(); App.refresh(); toast('En propiedad desde el ' + fdate(bought));
   });
 }

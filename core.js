@@ -81,8 +81,8 @@ const published = e => e.published ? fdate(e.published) : e.year;
 /* ---------- catálogo ---------- */
 const STATUS = ['Pendiente', 'Leyendo', 'Leído', 'En pausa', 'Abandonado'];
 const FORMATS = ['Libro físico', 'Libro electrónico (ebook)', 'Audiolibro'];
-const OWN = ['En propiedad', 'Prestado', 'Lista de deseos', 'Vendido', 'Regalado', 'Perdido', 'Devuelto', 'Colaboración'];
-const EMOTIONS = ['🥹 Me ha emocionado', '😂 Me ha hecho reír', '💔 Me ha roto el corazón', '😮 Me ha sorprendido', '🥰 Me ha enamorado', '😠 Me ha enfadado', '🤯 Me ha volado la cabeza', '🥱 Me ha aburrido', '😐 Ni fu ni fa', '😶 Me ha dejado sin palabras'];
+const OWN = ['En propiedad', 'En preventa', 'Prestado', 'Lista de deseos', 'Vendido', 'Regalado', 'Perdido', 'Devuelto', 'Colaboración'];
+const EMOTIONS = ['🥹 Me ha emocionado', '😂 Me ha hecho reír', '💔 Me ha roto el corazón', '😄 Me ha entretenido', '🥰 Me ha enamorado', '😠 Me ha enfadado', '🤯 Me ha volado la cabeza', '🥱 Me ha aburrido', '😐 Ni fu ni fa', '😮 Me ha dejado sin palabras'];
 
 const editionsOf = w => DB.where('edition', 'workId', w.id);
 const copiesOf = e => DB.where('copy', 'editionId', e.id);
@@ -129,6 +129,8 @@ function statusOf(w) {
 const sagaDropped = w => !!(w.saga && DB.get(sagaId(w.saga))?.dropped);
 const ownedCopies = w => editionsOf(w).flatMap(copiesOf);
 const isWish = w => ownedCopies(w).some(c => c.state === 'Lista de deseos');
+/* Comprado en preventa y sin recibir (y sin otro ejemplar que ya se pueda leer). */
+const isPreorder = w => { const l = ownedCopies(w); return l.some(c => c.state === 'En preventa') && !l.some(c => ['En propiedad', 'Colaboración', 'Prestado'].includes(c.state)); };
 
 /* Progreso de una lectura, siempre calculado sobre SU edición (cada una tiene sus páginas). */
 function percent(r) {
@@ -266,7 +268,7 @@ function setSagaTotal(name, total) {
 /* ¿Se puede leer ya? Si lo tienes o lo has leído, sí; si no, manda la fecha y, sin ella, un año anterior al actual. */
 function isOut(w) {
   if (readingsOf(w).some(r => r.status !== 'Pendiente')) return true;
-  if (DB.where('copy', 'workId', w.id).some(c => c.state !== 'Lista de deseos')) return true;
+  if (DB.where('copy', 'workId', w.id).some(c => !['Lista de deseos', 'En preventa'].includes(c.state))) return true;
   const now = today(), year = num(now.slice(0, 4));
   return editionsOf(w).some(e => e.published ? e.published <= now : num(e.year) > 0 && num(e.year) < year);
 }
@@ -277,7 +279,7 @@ function createBook(d) {
   let w = d.workId && DB.get(d.workId);
   if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], settings: d.settings || [], saga: d.saga || '', sagaNumber: d.sagaNumber ?? '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
   const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: (d.published || '').slice(0, 4) || d.year || '', published: d.published || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], binding: d.binding || '', cover: d.cover || '' });
-  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '', price: d.price || '', shop: d.shop || '', platform: d.platform || '', ...d.extra });
+  if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '', preordered: d.preordered || '', price: d.price || '', shop: d.shop || '', platform: d.platform || '', ...d.extra });
   return { work: w, edition: e };
 }
 
