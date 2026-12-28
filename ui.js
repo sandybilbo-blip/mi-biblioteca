@@ -31,10 +31,10 @@ function clickRate(btn) {
 }
 document.addEventListener('click', e => { const b = e.target.closest('.rate button'); if (b) clickRate(b); });
 
-function toast(msg) {
+function toast(msg, time = 3500) {
   $('.toast')?.remove();
   const d = document.createElement('div'); d.className = 'toast'; d.role = 'status'; d.textContent = msg; document.body.append(d);
-  setTimeout(() => d.remove(), 3500);
+  setTimeout(() => d.remove(), time);
 }
 function modal(title, html, { onClose } = {}) {
   const back = document.createElement('div'); back.className = 'back';

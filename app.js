@@ -3,11 +3,12 @@
 /* Camino recorrido: el enlace «←» vuelve a la pantalla de la que vienes. */
 const Trail = {
   stack: [],
-  names: { inicio: 'Inicio', biblioteca: 'Biblioteca', diario: 'Diario', estadisticas: 'Estadísticas', perfil: 'Perfil', deseos: 'Deseos', citas: 'Mis citas', vida: 'Vida lectora', retos: 'Retos', autores: 'Autores', sagas: 'Sagas', colecciones: 'Listas', colaboraciones: 'Colabs', novedades: 'Novedades' },
+  names: { inicio: 'Inicio', biblioteca: 'Biblioteca', diario: 'Diario', estadisticas: 'Estadísticas', perfil: 'Perfil', deseos: 'Deseos', citas: 'Mis citas', vida: 'Vida lectora', retos: 'Retos', autores: 'Autores', sagas: 'Sagas', universos: 'Universos', colecciones: 'Listas', colaboraciones: 'Colabs', novedades: 'Novedades' },
   label(hash) {
     const [page, a] = hash.replace(/^#\/?/, '').split('/').map(p => { try { return decodeURIComponent(p); } catch { return p; } });
     if (page === 'libro') return DB.get(a)?.title;
     if (page === 'autores' && a) return a;
+    if (page === 'universos' && a) return DB.get(a)?.name || 'Universos';
     if (page === 'colecciones' && a) return DB.get(a)?.name || 'Listas';
     return this.names[page || 'inicio'];
   },
@@ -39,10 +40,10 @@ const App = {
     let [page, a, b] = this.route(); if (!V[page]) page = 'inicio';
     const y = scrollY;
     $('#view').innerHTML = V[page](a, b);
-    const section = { deseos: 'perfil', citas: 'perfil', vida: 'perfil', libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
+    const section = { deseos: 'perfil', citas: 'perfil', vida: 'perfil', libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', universos: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
     $('#rateBtn').hidden = section !== 'biblioteca' || page === 'libro';
-    Trail.apply(); fitRecent(); fitQuote(); scrollTo(0, y); Timer.draw(); bindHidePanel(); showToday();
+    Trail.apply(); fitRecent(); fitQuote(); mountUniverse(); scrollTo(0, y); Timer.draw(); bindHidePanel(); showToday();
   }
 };
 
@@ -72,6 +73,7 @@ document.fonts?.addEventListener('loadingdone', fitQuote);
 addEventListener('resize', () => { const shown = document.querySelector('.pickcard[data-n]'); if (shown && +shown.dataset.n !== pickCount() && !document.querySelector('.back')) App.refresh(); });
 
 const ACTIONS = {
+  ...UNI_ACTIONS,
   add: () => addBook(),
   share: (id, el) => { const [kind, ...rest] = id.split('|'); if (kind === 'saga') el.closest('.back')?.close(); shareImage(kind, rest.join('|')); },
   'home-goal': id => { const open = store.get('homeGoals', []); store.set('homeGoals', open.includes(id) ? open.filter(x => x !== id) : [...open, id]); App.refresh(); },
@@ -289,7 +291,7 @@ function bind() {
     if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
     if ('import' in d && t.files[0]) {
-      try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); migrateCollab(); App.refresh(); }
+      try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); fixPages(); migrateCollab(); App.refresh(); }
       catch (err) { ask('No se ha podido importar.\n\n' + err.message, { title: 'Importar', yes: 'Entendido', info: true }); }
     }
   });
@@ -323,7 +325,7 @@ function bind() {
   catch { $('#view').innerHTML = '<div class="empty"><b>No se puede abrir el almacenamiento</b>Comprueba que no estés en una ventana privada.</div>'; return; }
   DB.onChange = () => Sync.schedule();
   document.documentElement.style.setProperty('--cover', store.get('size', 150) + 'px');
-  fillRatings(); fillDates(); migrateCollab(); bind(); App.refresh(); Sync.run();
+  fillRatings(); fillDates(); fixPages(); migrateCollab(); bind(); App.refresh(); Sync.run();
   setInterval(() => Timer.draw(), 1000);
   setInterval(() => { if (!document.hidden) Sync.run(); }, 60000);
   navigator.storage?.persist?.();

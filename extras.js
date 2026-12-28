@@ -11,7 +11,7 @@ function sagaNext(name) {
   if (books.some(w => ['Leyendo', 'En pausa'].includes(statusOf(w)))) return null;
   const main = books.filter(w => !isExtra(w));
   const covered = coveredTomes(books);
-  const done = w => wasRead(w) || (volumesOf(w).length ? volumesOf(w).every(n => covered.has(n)) : covered.has(sagaOrder(w)));
+  const done = w => wasRead(w) || (volumesOf(w).length ? volumesOf(w).filter(n => !extraNumber(n)).every(n => covered.has(n)) : covered.has(sagaOrder(w)));
   const next = main.filter(w => !done(w) && !main.some(o => o !== w && sagaOrder(o) === sagaOrder(w) && wasRead(o))).sort((a, b) => sagaOrder(a) - sagaOrder(b))[0];
   if (!next) return null;
   // Sin saltos: los tomos anteriores tienen que estar en la biblioteca (y leídos).
@@ -20,8 +20,8 @@ function sagaNext(name) {
   return next;
 }
 /* Extras sin leer que van antes del tomo propuesto. */
-const extrasBefore = w => !w.saga || isExtra(w) || sagaOrder(w) === 1e9 ? [] : DB.all('work')
-  .filter(x => x.saga && norm(x.saga) === norm(w.saga) && isExtra(x) && sagaOrder(x) < sagaOrder(w) && !wasRead(x) && statusOf(x) === 'Pendiente' && !isWish(x) && !isPreorder(x))
+const extrasBefore = (w, covered = w.saga && coveredTomes(sagaBooks(norm(w.saga)))) => !w.saga || isExtra(w) || sagaOrder(w) === 1e9 ? [] : DB.all('work')
+  .filter(x => x.saga && norm(x.saga) === norm(w.saga) && isExtra(x) && sagaOrder(x) < sagaOrder(w) && !wasRead(x) && !covered.has(sagaOrder(x)) && statusOf(x) === 'Pendiente' && !isWish(x) && !isPreorder(x))
   .sort((a, b) => sagaOrder(a) - sagaOrder(b));
 function pickBase() {
   const cache = new Map();
@@ -57,7 +57,7 @@ function pickBlock() {
   const other = btn('pick-other', n > 1 ? '↻ Otros' : '↻ Otro', '', 'small');
   const card = w => {
     const extras = extrasBefore(w);
-    return `<div class="pitem"><div class="pbody"><a href="#/libro/${w.id}" class="pcover">${workCover(w)}</a><div><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}${pagesOf(w) ? ' · ' + pagesOf(w) + ' págs.' : ''}</div>${extras.length ? `<div class="pextra">Antes de este tienes ${extras.length === 1 ? 'un extra' : extras.length + ' extras'} sin leer: ${extras.map(x => `<a href="#/libro/${x.id}">#${esc(x.sagaNumber)}</a>`).join(', ')}</div>` : ''}</div></div>
+    return `<div class="pitem"><div class="pbody"><a href="#/libro/${w.id}" class="pcover">${workCover(w)}</a><div><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}${pagesOf(w) ? ' · ' + pagesOf(w) + ' págs.' : ''}</div>${extras.length ? `<div class="pextra">Antes de este tienes ${extras.length === 1 ? 'un extra' : extras.length + ' extras'} sin leer: ${extras.map(x => `<a href="#/libro/${x.id}">${esc(numberLabel(x))}</a>`).join(', ')}</div>` : ''}</div></div>
   <div class="row pbtns">${btn('add-reading', 'Empezar a leer', w.id, 'small primary')}${btn('pick-queue', 'A próximas', w.id, 'small')}${n === 1 ? other : ''}</div></div>`;
   };
   return `<div class="section pickcard" data-n="${n}"><div class="between"><h3>¿Qué leo ahora?</h3>${n > 1 && pool.length > n ? other : ''}</div><div class="pfilters">${select('genre', 'Género')}${select('tag', 'Trope')}<button type="button" class="pchip${pick.short ? ' on' : ''}" data-act="pick-short" aria-pressed="${pick.short}" title="Hasta 300 páginas">Cortito</button></div>

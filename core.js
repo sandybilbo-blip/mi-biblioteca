@@ -92,22 +92,46 @@ const readingsOf = w => DB.where('reading', 'workId', w.id).sort((a, b) => (a.st
 const mainEdition = w => DB.get(w.coverEditionId) || editionsOf(w)[0];
 /* Una edición puede usar la portada de otra sin duplicar la imagen. */
 const coverOf = e => e ? e.cover || (e.coverFrom ? DB.get(e.coverFrom)?.cover : '') || '' : '';
-/* #0 y decimales (.5) son extras de la saga: no cuentan en el total. */
-const isExtra = w => { const n = String(w.sagaNumber ?? '').trim(); return n !== '' && (num(n) === 0 || num(n) % 1 !== 0); };
-/* Volumen recopilatorio: qué tomos de la saga contiene («1-3», «1, 2» o «toda»). */
+/* #0 y decimales (2,5) son extras de la saga: no cuentan en el total. */
+const extraNumber = n => num(n) === 0 || num(n) % 1 !== 0;
+const showNumber = n => String(n ?? '').replace('.', ',');
+/* Un recopilatorio es un extra solo si todo lo que trae son extras. */
+const isExtra = w => {
+  const vols = volumesOf(w); if (vols.length) return vols.every(extraNumber);
+  const n = String(w.sagaNumber ?? '').trim(); return n !== '' && extraNumber(n);
+};
+/* Números escritos a mano: «1-3», «1, 2», «2,5», «1-3; 3,5». Con «;» la coma siempre es decimal. */
+function parseNumbers(text) {
+  const t = norm(text).replace(/(\d+)\s*(?:-|–|\ba\b|\bal\b)\s*(\d+)/g, '$1-$2'), out = new Set(), clean = n => Math.round(n * 100) / 100;
+  // «2,5, 3,5»: coma con espacio separa y coma pegada es decimal. «1,2» a secas son los tomos 1 y 2.
+  const loose = !t.includes(';') && !/,\s|\sy\s/.test(t) && !/^\d+,5$/.test(t);
+  for (const part of t.split(t.includes(';') ? /;/ : loose ? /[,\s]+(?:y\s+)?/ : /,\s+|\s+y\s+/)) {
+    const range = part.match(/^\s*(\d+)-(\d+)\s*$/);
+    if (range) { for (let n = +range[1]; n <= +range[2] && out.size < 60; n++) out.add(n); continue; }
+    for (const x of part.match(/\d+(?:[.,]\d+)?/g) || []) out.add(clean(num(x)));
+  }
+  return [...out].sort((a, b) => a - b);
+}
+/* Volumen recopilatorio: qué números de la saga contiene («toda» o una lista; pueden ser extras). */
 function volumesOf(w) {
   if (!w?.omni || !w.saga) return [];
-  const text = norm(w.omni);
-  if (/^tod/.test(text)) {
+  if (/^\s*tod/i.test(w.omni)) {
     const others = DB.all('work').filter(o => o.saga && !o.omni && norm(o.saga) === norm(w.saga)).map(o => num(o.sagaNumber)).filter(n => n > 0 && n % 1 === 0);
     const last = Math.max(num(DB.get(sagaId(w.saga))?.total), ...others, 0);
     return Array.from({ length: last }, (_, i) => i + 1);
   }
-  const range = text.match(/^(\d+)\s*(?:-|–|a|al)\s*(\d+)$/);
-  if (range) return Array.from({ length: Math.max(0, Math.min(60, +range[2] - +range[1] + 1)) }, (_, i) => +range[1] + i);
-  return uniq((text.match(/\d+/g) || []).map(Number)).sort((a, b) => a - b);
+  return parseNumbers(w.omni);
 }
-const numberLabel = w => { const v = volumesOf(w); return v.length ? '#' + (v.length > 1 && v[v.length - 1] - v[0] === v.length - 1 ? v[0] + '–' + v[v.length - 1] : v.join(', ')) : String(w.sagaNumber ?? '') !== '' ? '#' + w.sagaNumber : ''; };
+/* «1–3 · 3,5»: los seguidos se juntan. */
+function numbersText(list) {
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    let j = i; while (j + 1 < list.length && list[i] % 1 === 0 && list[j + 1] === list[j] + 1) j++;
+    out.push(j > i ? list[i] + '–' + list[j] : showNumber(list[i])); i = j;
+  }
+  return out.join(' · ');
+}
+const numberLabel = w => { const v = volumesOf(w); return v.length ? '#' + numbersText(v) : String(w.sagaNumber ?? '') !== '' ? '#' + showNumber(w.sagaNumber) : ''; };
 /* Tomos terminados dentro de una lectura del recopilatorio, con su fecha. */
 function tomesDone(r, w = DB.get(r.workId)) {
   return volumesOf(w).filter(n => r.status === 'Leído' || r.vols?.[n]).map(n => ({ n, date: r.vols?.[n] || r.finish || '' }));
@@ -171,21 +195,52 @@ function fillDates() {
     if (r.status === 'Leído' && (!r.finish || !r.start) && DB.where('session', 'readingId', r.id).length) recalcReading(r.id, num(r.current));
   }
 }
+const bySession = (a, b) => a.date.localeCompare(b.date) || a.created - b.created;
+const pagesOfReading = r => num((DB.get(r.editionId) || r.snapshot)?.pages);
+/* Dónde acaba una sesión que empieza en «pos» (página, minuto o %). */
+function sessionEnd(r, s, pos) {
+  const total = totalOf(r), cap = v => total ? Math.min(total, v) : v, book = pagesOfReading(r);
+  if (s.to !== undefined) return cap(num(s.to));
+  if (r.unit === 'pages') return cap(pos + num(s.pages));
+  if (r.unit === 'minutes') return cap(pos + num(s.minutes));
+  return book ? cap(pos + num(s.pages) / book * 100) : pos;
+}
+/* Páginas entre dos puntos de la lectura; null si no se pueden saber. */
+function pagesBetween(r, from, to) {
+  if (r.unit === 'pages') return Math.max(0, Math.round(to - from));
+  const book = pagesOfReading(r);
+  return r.unit === 'percent' && book ? Math.max(0, Math.round(to * book / 100) - Math.round(from * book / 100)) : null;
+}
+/* Punto al que se había llegado tras una lista de sesiones. */
+function reachedAfter(r, list) {
+  const sessions = list.slice().sort(bySession);
+  return sessions.reduce((pos, s) => sessionEnd(r, s, pos), num(sessions[0]?.from));
+}
+/* Sesiones que se quedaron a 0 páginas aunque se sabe el tramo leído. No toca nada más de la lectura. */
+function fixPages() {
+  const fixed = [];
+  for (const s of DB.all('session')) {
+    if (num(s.pages) || s.to === undefined) continue;
+    const r = DB.get(s.readingId); if (!r || r.unit === 'minutes' || (DB.get(r.editionId) || r.snapshot)?.format === 'Audiolibro') continue;
+    const total = totalOf(r), known = total && s.fromPct !== undefined && s.toPct !== undefined;
+    const pages = known ? pagesBetween(r, s.fromPct * total / 100, s.toPct * total / 100) : r.unit === 'pages' ? pagesBetween(r, num(s.from), num(s.to)) : 0;
+    if (pages) fixed.push({ ...s, pages, autoPages: true });
+  }
+  fixed.forEach(s => DB.put(s));
+}
 /* Recalcula el avance de una lectura y el tramo de cada sesión a partir de las sesiones. */
 function recalcReading(id, fallback = 0) {
   const r = DB.get(id); if (!r) return null;
-  const sessions = DB.where('session', 'readingId', id).sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
-  const total = totalOf(r), cap = v => total ? Math.min(total, v) : v;
+  const sessions = DB.where('session', 'readingId', id).sort(bySession);
+  const total = totalOf(r), moves = s => s.to !== undefined || r.unit !== 'percent' || (num(s.pages) > 0 && pagesOfReading(r) > 0);
   const first = sessions[0];
   let pos = first ? num(first.from ?? (first.fromPct && total ? Math.round(first.fromPct * total / 100) : 0)) : fallback, end = null;
   for (const s of sessions) {
     const from = pos;
-    if (s.to !== undefined) pos = cap(num(s.to));
-    else if (r.unit === 'pages') pos = cap(pos + num(s.pages));
-    else if (r.unit === 'minutes') pos = cap(pos + num(s.minutes));
+    pos = sessionEnd(r, s, pos);
     const next = { ...s };
-    if (total && (s.to !== undefined || r.unit === 'pages' || r.unit === 'minutes')) Object.assign(next, { fromPct: Math.min(100, from / total * 100), toPct: Math.min(100, pos / total * 100) });
-    if (s.autoPages) next.pages = Math.max(0, pos - from);
+    if (total && moves(s)) Object.assign(next, { fromPct: Math.min(100, from / total * 100), toPct: Math.min(100, pos / total * 100) });
+    if (s.autoPages && r.unit !== 'minutes') next.pages = pagesBetween(r, from, pos) ?? num(s.pages);
     if (next.fromPct !== s.fromPct || next.toPct !== s.toPct || next.pages !== s.pages) DB.put(next);
     if (!end && reachedEnd(r, pos)) end = s;
   }

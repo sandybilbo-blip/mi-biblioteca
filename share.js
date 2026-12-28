@@ -603,12 +603,13 @@ function shareImage(kind, id) {
   if (kind === 'reading' && !id) return toast('No estás leyendo nada ahora.');
   let spec = Kinds[kind](id);
   if (spec.empty) return toast('Todavía no hay nada que mostrar en esta imagen.');
-  const state = { comment: '', off: new Set(), page: 1, best: '', book: null };
+  const state = { comment: '', off: new Set(), page: 1, best: '', book: null, opts: Object.fromEntries((spec.options || []).map(([k, , on]) => [k, on])) };
   const controls = [
     active.length > 1 ? `<label>¿Sobre qué lectura?<select data-reading>${active.map(r => `<option value="${r.id}"${r.id === id ? ' selected' : ''}>${esc(DB.get(r.workId).title)}</option>`).join('')}</select></label>` : '',
     spec.year ? `<div class="chips pages">${[[1, 'Cifras'], [2, 'Favoritos'], [3, 'Perfil lector']].map(([n, t]) => `<button type="button" class="chip${n === 1 ? ' on' : ''}" data-page="${n}">${n} · ${t}</button>`).join('')}</div>
       ${spec.champion && !hiddenWork(DB.get(spec.champion)) ? '<p class="small muted" data-best hidden>👑 El libro del año es el ganador de tu Vida lectora.</p>' : `<label data-best hidden>Libro del año<select>${spec.ranked.filter(w => !hiddenWork(w)).slice(0, 15).map(w => `<option value="${w.id}">${esc(w.title)}</option>`).join('')}</select></label>`}
       <div data-favs hidden></div>` : '',
+    spec.options ? `<div class="shareopts">${spec.options.map(([k, t, on]) => `<label class="row small"><input type="checkbox" data-opt="${k}"${on ? ' checked' : ''}> ${t}</label>`).join('')}</div>` : '',
     spec.comment ? `<label>Tu comentario (opcional) · <span data-count>0</span>/500<textarea rows="3" maxlength="500" placeholder="Qué te está pareciendo, tu opinión…"></textarea></label>` : ''
   ].join('');
   const m = modal('Crear imagen', `<div class="shareform">${controls}</div><canvas width="1080" height="1920" role="img" aria-label="Vista previa de la imagen"></canvas><p class="tiny muted" data-status aria-live="polite">Preparando…</p><details class="sharehide"><summary>Elegir qué sale</summary><div></div></details><div class="actions">${navigator.canShare ? '<button type="button" class="btn" data-send>Compartir</button>' : ''}<button type="button" class="btn primary" data-download>⬇ Descargar</button></div>`);
@@ -633,7 +634,7 @@ function shareImage(kind, id) {
   const choices = () => {
     const books = spec.works.filter(w => !hiddenWork(w)).map(w => ['book:' + w.id, w.title]);
     const values = (spec.values || []).filter(([k, v]) => !hiddenValue(k, v)).map(([k, v]) => [k + ':' + norm(v), `${HIDE_LABEL[k] || ''}: ${v}`]);
-    $('.sharehide > div', m).innerHTML = [...values, ...books].map(([k, t]) => `<label class="row small"><input type="checkbox" data-key="${esc(k)}"${state.off.has(k) ? '' : ' checked'}> ${esc(t)}</label>`).join('') || '<p class="small muted">Nada que elegir.</p>';
+    $('.sharehide > div', m).innerHTML = [...(spec.choices || []), ...values, ...books].map(([k, t]) => `<label class="row small"><input type="checkbox" data-key="${esc(k)}"${state.off.has(k) ? '' : ' checked'}> ${esc(t)}</label>`).join('') || '<p class="small muted">Nada que elegir.</p>';
   };
   const favPicker = () => {
     const box = $('[data-favs]', m); if (!box) return;
@@ -649,6 +650,7 @@ function shareImage(kind, id) {
       if (picks.length > 4) { e.target.checked = false; return toast('Ya tienes 4. Quita uno para elegir otro.'); }
       DB.put({ id: favKey(spec.yearId), type: 'pref', picks }); favPicker(); return refresh();
     }
+    if (e.target.matches('[data-opt]')) { state.opts[e.target.dataset.opt] = e.target.checked; refresh(); }
     if (e.target.matches('[data-key]')) { e.target.checked ? state.off.delete(e.target.dataset.key) : state.off.add(e.target.dataset.key); favPicker(); refresh(); }
     if (e.target.matches('[data-reading]')) { id = e.target.value; spec = Kinds.reading(id); state.off.clear(); choices(); refresh(); }
     if (e.target.matches('[data-best] select')) { state.best = e.target.value; favPicker(); refresh(); }

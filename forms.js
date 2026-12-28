@@ -154,7 +154,7 @@ const workFields = () => [
   ['tags', 'Tropes', 'picker', { suggest: allOf('work', 'tags') }],
   ['settings', 'Ambientación', 'picker', { one: true, suggest: allOf('work', 'settings') }],
   ['saga', 'Saga o serie', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Nº en la saga', 'number'],
-  ['isOmni', 'Es un volumen recopilatorio', 'checkbox'], ['omni', 'Tomos que contiene (1-3, o «toda»)', 'text'],
+  ['isOmni', 'Es un volumen recopilatorio', 'checkbox'], ['omni', '¿Qué contiene?', 'text', { full: true }],
   ['characters', 'Personajes favoritos', 'textarea'], ['synopsis', 'Sinopsis', 'textarea']
 ];
 
@@ -280,7 +280,7 @@ function addBook(preset = {}) {
       }
     }
     const { work, edition } = createBook({ ...v, ...copyData(v, v.own, isDigital(v)), own: v.own, workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
-    if (!existing && v.isSaga && v.isOmni) DB.put({ ...work, omni: v.omni.trim(), sagaNumber: work.sagaNumber || volumesOf({ ...work, omni: v.omni })[0] || '' });
+    if (!existing && v.isSaga && v.isOmni) DB.put({ ...work, omni: v.omni.trim(), sagaNumber: String(work.sagaNumber ?? '') !== '' ? work.sagaNumber : String(volumesOf({ ...work, omni: v.omni })[0] ?? '') });
     // Otra edición sin portada propia: usa la que ya tenía el libro.
     const top = v.existing && !edition.cover && mainEdition(work);
     if (top && top.id !== edition.id && coverOf(top)) DB.put({ ...edition, coverFrom: top.cover ? top.id : top.coverFrom });
@@ -295,7 +295,7 @@ function addBook(preset = {}) {
     }
   }, { before: search });
   coverUpload(m);
-  editionPicker(m);
+  editionPicker(m); tomesPicker(m);
   // Cada campo aparece solo cuando tiene sentido.
   const el = n => m.querySelector(`[name="${n}"]`), wrap = n => el(n).closest('label, .field');
   const rateBox = m.querySelector('[data-rate=rating]').parentElement;
@@ -316,7 +316,7 @@ function addBook(preset = {}) {
   const tagsWrap = m.querySelector('[name=copyTags]').closest('label');
   optionalFields(m, [[tagsWrap, 'Etiquetas del ejemplar', m.querySelector('[name=copyTags]').value]], tagsWrap);
   linkSameDay(m.querySelector('form'));
-  ['status', 'isSaga', 'own'].forEach(n => el(n).addEventListener('change', toggle)); states();
+  ['status', 'isSaga', 'isOmni', 'own'].forEach(n => el(n).addEventListener('change', toggle)); states();
   const closeOrig = m.close; m.close = () => { stop?.(); closeOrig(); };
   $$('[data-close]', m).forEach(b => b.addEventListener('click', () => stop?.()));
   linkSagaTotal(m);
@@ -402,7 +402,7 @@ function editWork(w) {
     const { published: date, sagaTotal: total, isOmni, ...rest } = v;
     if (!omniOk(v)) return false;
     rest.omni = isOmni ? v.omni.trim() : '';
-    if (isOmni && String(rest.sagaNumber ?? '') === '') rest.sagaNumber = volumesOf(rest)[0] || '';
+    if (isOmni && String(rest.sagaNumber ?? '') === '') rest.sagaNumber = String(volumesOf(rest)[0] ?? '');
     setSagaTotal(v.saga, total);
     // Al corregir el título, se corrige el que se esté usando (el original o el de una edición).
     if (w.baseTitle && rest.title !== w.title) {
@@ -413,17 +413,52 @@ function editWork(w) {
     if (e && date !== (e.published || '')) DB.put({ ...e, published: date, year: date ? date.slice(0, 4) : e.year });
   });
   linkSagaTotal(form);
-  linkOmni(form);
+  tomesPicker(form, w.id); linkOmni(form);
 }
 function linkOmni(form) {
-  const check = form.querySelector('[name=isOmni]'), field = form.querySelector('[name=omni]').closest('label');
+  const check = form.querySelector('[name=isOmni]'), field = form.querySelector('[name=omni]').closest('.field');
   const fit = () => field.hidden = !check.checked;
   check.addEventListener('change', fit); fit();
+}
+/* Qué trae un recopilatorio: botones con los números de la saga, extras incluidos. */
+function tomesPicker(form, self = '') {
+  const old = form.querySelector('[name=omni]'), saga = form.querySelector('[name=saga]'), box = document.createElement('div');
+  box.className = 'field full tomespick';
+  box.innerHTML = `<div class="small muted">¿Qué contiene? Toca los números</div><input type="hidden" name="omni"><div class="chips tomechips"></div><div class="row tomeadd"><input type="text" inputmode="text" placeholder="Otro número: 2,5 o 1-6" aria-label="Otro número"><button type="button" class="btn small">＋ Añadir</button></div>`;
+  const value = $('[name=omni]', box), chips = $('.chips', box), extra = $('.tomeadd input', box);
+  value.value = old.value; old.closest('label').replaceWith(box);
+  let all = /^\s*tod/i.test(value.value), on = new Set(all ? [] : parseNumbers(value.value));
+  const seen = new Set(on);
+  const draw = () => {
+    const key = norm(saga.value), books = key ? sagaBooks(key).filter(w => w.id !== self) : [];
+    const known = books.flatMap(w => /^\s*tod/i.test(w.omni || '') ? [] : volumesOf(w).length ? volumesOf(w) : String(w.sagaNumber ?? '').trim() === '' ? [] : [num(w.sagaNumber)]);
+    const last = Math.min(60, Math.max(3, sagaTotal(saga.value), num(form.querySelector('[name=sagaTotal]')?.value), ...known.map(Math.floor)));
+    const list = [...new Set([...Array.from({ length: last }, (_, i) => i + 1), ...known, ...seen])].sort((a, b) => a - b);
+    chips.innerHTML = `<button type="button" class="chip${all ? ' on' : ''}" data-all aria-pressed="${all}">Toda la saga</button>` + list.map(n => `<button type="button" class="chip${on.has(n) ? ' on' : ''}" data-n="${n}" aria-pressed="${on.has(n)}">#${showNumber(n)}</button>`).join('');
+    value.value = all ? 'toda' : [...on].sort((a, b) => a - b).join('; ');
+  };
+  chips.onclick = e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    if ('all' in b.dataset) { all = !all; if (all) on.clear(); }
+    else { const n = +b.dataset.n; all = false; on.has(n) ? on.delete(n) : on.add(n); }
+    draw();
+  };
+  const add = () => {
+    const list = parseNumbers(extra.value); if (!list.length) return toast('Escribe un número, por ejemplo 2,5.');
+    all = false; list.forEach(n => { on.add(n); seen.add(n); }); extra.value = ''; draw();
+  };
+  $('.tomeadd button', box).onclick = add;
+  extra.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  // Lo escrito y no añadido también cuenta al guardar.
+  form.addEventListener('submit', () => { if (extra.value.trim() && parseNumbers(extra.value).length) add(); }, true);
+  saga.addEventListener('change', draw);
+  form.querySelector('[name=sagaTotal]')?.addEventListener('change', draw);
+  draw();
 }
 function omniOk(v) {
   if (!v.isOmni) return true;
   if (!v.saga) return toast('Un recopilatorio necesita el nombre de la saga.'), false;
-  if (!/^\s*tod|\d/i.test(v.omni || '')) return toast('Indica los tomos que contiene: por ejemplo 1-3, o «toda».'), false;
+  if (!/^\s*tod|\d/i.test(v.omni || '')) return toast('Marca qué libros contiene el recopilatorio.'), false;
   return true;
 }
 /* Al cambiar de saga, muestra el total de la saga elegida. */
@@ -434,6 +469,7 @@ function deleteWork(w) {
   confirmDo(`¿Eliminar «${w.title}»?\n\nSe borrarán también sus ediciones, ejemplares, lecturas, sesiones y notas.`, () => {
     const ids = [w.id];
     for (const t of ['edition', 'copy', 'reading', 'session', 'note', 'clubbook']) ids.push(...DB.where(t, 'workId', w.id).map(r => r.id));
+    ids.push(...DB.all('link').filter(l => l.a === 'w:' + w.id || l.b === 'w:' + w.id).map(l => l.id));
     DB.remove(...ids); location.hash = '#/biblioteca';
   });
 }
@@ -720,14 +756,14 @@ function celebrate(readingId, { tomes = null, then = null } = {}) {
   if (partial && mode === 'work') return then?.();
   askSagaEnd(readingId);
   const listed = tomes || vols.map(String);
-  const stars = () => mode === 'vols' ? listed.map(n => `<div class="donetome" data-tome="${n}"><b>#${n}</b>${rateHTML('done', DB.get(w.id).volRatings?.[n])}</div>`).join('') : rateHTML('done', r.rating || (partial ? w.rating : ''));
+  const stars = () => mode === 'vols' ? listed.map(n => `<div class="donetome" data-tome="${n}"><b>#${showNumber(n)}</b>${rateHTML('done', DB.get(w.id).volRatings?.[n])}</div>`).join('') : rateHTML('done', r.rating || (partial ? w.rating : ''));
   const e = DB.get(r.editionId) || r.snapshot || {};
   const days = r.start && r.finish ? Math.round((Date.parse(r.finish) - Date.parse(r.start)) / 864e5) + 1 : 0;
   const size = e.format === 'Audiolibro' ? (num(e.minutes) ? hhmm(e.minutes) + ' h' : '') : num(e.pages) ? num(e.pages) + ' páginas' : '';
   const facts = [days > 0 && days + (days === 1 ? ' día' : ' días'), size].filter(Boolean).join(' · ');
   const felt = new Set(w.emotions || []);
   const names = () => [...felt].map(x => x.slice(x.indexOf(' ') + 1)).join(' · ');
-  const m = modal('¡Libro terminado!', `<p class="done-sub">${esc(w.title)}${partial ? ' · ' + listed.map(n => '#' + n).join(', ') : ''} · ${esc(authorsText(w))}</p>${facts && !partial ? `<p class="done-facts">${facts}</p>` : ''}
+  const m = modal('¡Libro terminado!', `<p class="done-sub">${esc(w.title)}${partial ? ' · ' + listed.map(n => '#' + showNumber(n)).join(' · ') : ''} · ${esc(authorsText(w))}</p>${facts && !partial ? `<p class="done-facts">${facts}</p>` : ''}
   <div class="done-cover">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</div>
   ${mode ? '' : '<div class="done-mode"><div class="done-label">¿Cómo quieres valorarlo?</div><div class="chips">' + [['work', 'Obra'], ['vols', 'Volúmenes']].map(([v, t]) => `<button type="button" class="chip fchip" data-mode="${v}">${t}</button>`).join('') + '</div></div>'}
   <div class="done-body"${mode ? '' : ' hidden'}><div class="done-rate">${mode ? stars() : ''}</div>
@@ -785,7 +821,7 @@ function addSession(w, preset = {}) {
     ['readingId', 'Lectura', 'select', { full: true, options: [...all.map(r => [r.id, label(r)]), ['', 'Empezar una lectura nueva']] }],
     ['editionId', 'Edición (solo para una lectura nueva)', 'select', { full: true, options: editionOptions(w) }],
     ['date', 'Día', 'date', { required: true }], ['minutes', 'Tiempo escuchado (horas : minutos)', 'number'],
-    ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas (si no, se calculan)', 'number'],
+    ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas', 'number'],
     ['note', 'Nota de la sesión', 'textarea']
   ];
   const m = formModal(`Sesión de lectura · ${w.title}`, fields, { readingId: chosen, editionId: mainEdition(w)?.id, date: first?.status === 'Leído' && first.finish ? first.finish : today(), ...preset, readingId: chosen }, v => {
@@ -801,16 +837,9 @@ function addSession(w, preset = {}) {
     if (first0) others = others.filter(s => s !== first0);
     const before = others.filter(s => s.date <= v.date);
     // Al añadir al final de una lectura en curso se parte de donde vas; si es atrasada, de la sesión anterior.
-    const from = !first0 && !done && before.length === others.length ? num(reading.current) : Math.max(0, ...before.map(s => num(s.to)));
-    let pages = num(v.pages), to = v.to === '' ? null : num(v.to), minutes = num(v.minutes);
-    if (reading.unit === 'minutes') {
-      pages = 0;
-      if (to === null && minutes) to = total ? Math.min(total, from + minutes) : from + minutes;
-      else if (!minutes && to !== null) minutes = Math.max(0, to - from);
-    }
-    if (to === null && pages && reading.unit === 'pages') to = total ? Math.min(total, from + pages) : from + pages;
-    const session = { type: 'session', workId: w.id, readingId: reading.id, date: v.date, minutes, pages, note: v.note, from };
-    if (!pages && to !== null && reading.unit === 'pages') Object.assign(session, { pages: Math.max(0, to - from), autoPages: true });
+    const from = !first0 && !done && before.length === others.length ? num(reading.current) : reachedAfter(reading, before);
+    let { pages, to, minutes, autoPages } = progressOf(reading, v, from, m.lastField());
+    const session = { type: 'session', workId: w.id, readingId: reading.id, date: v.date, minutes, pages, autoPages, note: v.note, from };
     if (to !== null) session.to = to;
     if (first0) {
       const rest = num(first0.to) - num(session.to);
@@ -825,6 +854,17 @@ function addSession(w, preset = {}) {
     if (recalcReading(reading.id, num(reading.current)).finishedNow) setTimeout(() => celebrate(reading.id));
     else { toast('Sesión guardada'); if (fresh.length) afterTomes(reading.id, fresh, marked.length === vols.length, v.date); }
   });
+  // Lectura y punto de partida con lo que haya elegido ahora en el formulario.
+  const info = () => {
+    const chosenReading = DB.get(select.value), e = DB.get(editionSelect.value) || eds[0];
+    const reading = chosenReading || { editionId: e?.id || '', unit: unitFor(e) };
+    if (!chosenReading) return { reading, from: 0 };
+    const date = m.querySelector('[name=date]').value || today();
+    let others = DB.where('session', 'readingId', reading.id);
+    const first0 = others.find(s => s.initial && date <= s.date); if (first0) others = others.filter(s => s !== first0);
+    const before = others.filter(s => s.date <= date);
+    return { reading, from: !first0 && reading.status !== 'Leído' && before.length === others.length ? num(reading.current) : reachedAfter(reading, before) };
+  };
   const select = m.querySelector('[name=readingId]'), edition = m.querySelector('[name=editionId]').closest('label');
   const sync = () => edition.hidden = !!select.value;
   const editionSelect = m.querySelector('[name=editionId]');
@@ -848,9 +888,56 @@ function addSession(w, preset = {}) {
   }
   select.onchange = () => { fit(); const r = DB.get(select.value); if (r?.status === 'Leído' && r.finish) m.querySelector('[name=date]').value = r.finish; };
   fit();
+  linkProgress(m, info);
   optionalNote(m);
 }
 const isAudio = e => e?.format === 'Audiolibro';
+/* Páginas (o tiempo) y «He llegado hasta» salen una de la otra: manda la última que se ha escrito. */
+function progressOf(reading, v, from, by) {
+  const total = totalOf(reading), cap = x => total ? Math.min(total, x) : x, book = pagesOfReading(reading);
+  let pages = num(v.pages), minutes = num(v.minutes), to = v.to === '' || v.to === undefined ? null : num(v.to), autoPages = false;
+  if (reading.unit === 'minutes') {
+    pages = 0;
+    if (to === null && minutes) to = cap(from + minutes);
+    else if (!minutes && to !== null) minutes = Math.max(0, to - from);
+  } else if (pages && (by === 'pages' || to === null)) {
+    if (reading.unit === 'pages') to = cap(from + pages);
+    else if (book) to = cap(Math.round((from + pages / book * 100) * 10) / 10);
+  } else if (to !== null) {
+    const known = pagesBetween(reading, from, to);
+    if (known !== null) { pages = known; autoPages = true; }
+  }
+  return { pages, minutes, to, autoPages };
+}
+/* La otra casilla se rellena a la vista. info() da la lectura y el punto en el que empieza la sesión. */
+function linkProgress(m, info) {
+  const f = n => m.querySelector(`[name=${n}]`), typed = new Set();
+  let last = '';
+  m.lastField = () => last;
+  const put = (el, v) => { el.value = v; if (el.type === 'hidden') { el.type = 'number'; hmField(el); } };
+  const derive = () => {
+    if (!last) return;
+    const { reading, from } = info(), audio = reading.unit === 'minutes', other = audio ? 'minutes' : 'pages';
+    if (last !== 'to' && last !== other) return;
+    const target = last === 'to' ? other : 'to', empty = f(last).value === '';
+    // En audiolibros pueden no coincidir (otra velocidad): no se pisa lo escrito a mano.
+    if (audio && typed.has(target)) return;
+    if (empty) return;
+    const got = progressOf(reading, { pages: '', minutes: '', to: '', [last]: f(last).value }, from, last);
+    if (got[target] !== null && (target === 'to' || audio || got.autoPages)) put(f(target), String(got[target]));
+  };
+  for (const n of ['to', 'pages', 'minutes']) {
+    const box = f(n).closest('label');
+    box.addEventListener('input', () => {
+      const partner = n === 'to' ? (info().reading.unit === 'minutes' ? 'minutes' : 'pages') : 'to';
+      // Una casilla vacía no manda: se calcula con la otra al salir de ella.
+      if (f(n).value === '') { typed.delete(n); last = f(partner).value === '' ? '' : partner; if (!last) return; }
+      else { typed.add(n); last = n; derive(); }
+    });
+    box.addEventListener('change', () => { if (f(n).value === '') derive(); });
+  }
+  for (const n of ['date', 'readingId', 'editionId']) f(n)?.addEventListener('change', () => setTimeout(derive));
+}
 /* La nota de la sesión solo se abre si se quiere. */
 function optionalNote(m) {
   const box = m.querySelector('[name=note]'), label = box.closest('label');
@@ -863,7 +950,7 @@ function optionalNote(m) {
 function tomeField(vols) {
   const box = document.createElement('div');
   box.className = 'full tomefield';
-  box.fill = old => box.innerHTML = `<div class="small muted">¿Has terminado algún libro?</div><div class="chips tomechips">${vols.map(n => `<button type="button" class="chip${old?.[n] ? ' on' : ''}" data-tome="${n}" aria-pressed="${!!old?.[n]}">#${n}</button>`).join('')}</div>`;
+  box.fill = old => box.innerHTML = `<div class="small muted">¿Has terminado algún libro?</div><div class="chips tomechips">${vols.map(n => `<button type="button" class="chip${old?.[n] ? ' on' : ''}" data-tome="${n}" aria-pressed="${!!old?.[n]}">#${showNumber(n)}</button>`).join('')}</div>`;
   box.marked = () => $$('[data-tome].on', box).map(c => c.dataset.tome);
   box.onclick = e => { const c = e.target.closest('[data-tome]'); if (c) c.setAttribute('aria-pressed', c.classList.toggle('on')); };
   return box;
@@ -879,14 +966,19 @@ function editSession(s) {
     ['date', 'Día', 'date', { required: true }], ['minutes', 'Tiempo escuchado (horas : minutos)', 'number'],
     ['to', 'He llegado hasta (página, % o minuto)', 'number'], ['pages', 'Páginas leídas', 'number'], ['note', 'Nota de la sesión', 'textarea']
   ], s, v => {
-    const next = { ...s, auto: false, date: v.date, minutes: num(v.minutes), note: v.note, pages: audio ? 0 : num(v.pages) };
+    const last = m.lastField(), next = { ...s, auto: false, date: v.date, minutes: num(v.minutes), note: v.note, pages: audio ? 0 : num(v.pages) };
     if (v.to === '') delete next.to; else next.to = num(v.to);
-    // Si solo cambia el tiempo escuchado, la posición se mueve con él.
-    if (reading?.unit === 'minutes' && v.to !== '' && num(v.to) === num(s.to) && num(v.minutes) !== num(s.minutes)) next.to = num(s.from) + num(v.minutes);
-    const pagesTouched = num(v.pages) !== num(s.pages);
-    next.autoPages = !pagesTouched && (s.autoPages || String(v.to) !== String(s.to ?? ''));
+    if (reading) {
+      const { from } = info();
+      next.from = from;
+      if (last || (!num(v.pages) && !audio)) {
+        const got = progressOf(reading, v, from, last);
+        Object.assign(next, { pages: got.pages, minutes: got.minutes, autoPages: got.autoPages });
+        if (got.to !== null) next.to = got.to;
+      }
+    }
     // put() mezcla con lo guardado, así que si se borra la posición hay que quitarla antes.
-    if (v.to === '') DB.map.set(s.id, { ...DB.map.get(s.id), to: undefined, fromPct: undefined, toPct: undefined });
+    if (next.to === undefined) DB.map.set(s.id, { ...DB.map.get(s.id), to: undefined, fromPct: undefined, toPct: undefined });
     DB.put(next);
     const marked = tomeBox ? tomeBox.marked() : [], fresh = marked.filter(n => !DB.get(s.readingId).vols?.[n]);
     if (tomeBox) saveTomes(s.readingId, marked, v.date);
@@ -899,6 +991,14 @@ function editSession(s) {
   else m.querySelector('[name=pages]').closest('label').hidden = true;
   hmField(m.querySelector('[name=minutes]'));
   hmField(m.querySelector('[name=to]'), reading?.unit === 'minutes', 'He llegado hasta (horas : minutos)');
+  const info = () => {
+    const moved = { ...s, date: m.querySelector('[name=date]').value || s.date };
+    const all = DB.where('session', 'readingId', s.readingId), before = all.filter(x => x.id !== s.id && bySession(x, moved) < 0);
+    const wasFirst = !all.some(x => x.id !== s.id && bySession(x, s) < 0);
+    return { reading, from: before.length ? reachedAfter(reading, before) : wasFirst ? num(s.from) : 0 };
+  };
+  m.lastField = () => '';
+  if (reading) linkProgress(m, info);
   optionalNote(m);
 }
 function deleteSession(id) {
@@ -932,7 +1032,7 @@ function showSaga(key) {
   const label = w => {
     const status = statusOf(w), vols = volumesOf(w), got = vols.filter(n => covered.has(n)).length;
     if (vols.length && got && got < vols.length && !wasRead(w)) return [`${got} de ${vols.length}`, 'now'];
-    if (!vols.length && !wasRead(w) && covered.has(num(w.sagaNumber))) return ['Leído', 'read'];
+    if (!vols.length && !wasRead(w) && String(w.sagaNumber ?? '') !== '' && covered.has(num(w.sagaNumber))) return ['Leído', 'read'];
     if (wasRead(w)) return [num(w.rating) ? '★ ' + String(num(w.rating)).replace('.', ',') : 'Leído', 'read'];
     if (status === 'Leyendo' || status === 'En pausa') return [status, 'now'];
     if (next && w.id === next.id && isOut(w)) return ['Te toca', 'next'];
@@ -948,6 +1048,7 @@ function showSaga(key) {
   const icon = (cls, on, title, content) => `<button type="button" class="pencil ${cls}${on ? ' on' : ''}" aria-label="${title}" title="${title}">${content}</button>`;
   const m = modal(name, `<p class="sagasub">${read} de ${total} leídos${state ? ' · ' + state : ''}</p><div class="sagabar"><i style="width:${total ? Math.min(100, read / total * 100) : 0}%"></i></div>
   <div class="shelves">${shelf}</div>
+  <div class="sagacon"><div class="between"><span>${linksOf(sagaRef(key)).length ? 'Conectada con' : 'Sin conexiones'}</span><button type="button" class="linkbtn" data-act="link-new" data-id="${esc(sagaRef(key))}">＋ Vincular</button></div>${linkRows(sagaRef(key))}${universesWith(sagaRef(key)).map(u => `<a class="chip unichip" href="#/universos/${u.id}">✦ ${esc(u.name)}</a>`).join('')}</div>
   <div class="sagaacts">${completeSaga(key) ? shareBtn('saga', key) : '<span></span>'}<span class="marksaga">${icon('sclose', done, done ? 'Desmarcar como terminada' : 'Marcar como terminada', '✓')}${icon('sdrop', dropped, dropped ? 'Volver a seguirla' : 'Abandonar la saga', '✕')}${icon('sedit', false, 'Editar saga', ICONS['✎'][0])}</span></div>`);
   $('.modal', m).classList.add('sagamodal');
   m.addEventListener('click', e => { if (e.target === m) m.close(); });
@@ -972,6 +1073,7 @@ function renameSaga(old, name, total) {
   const kept = DB.get(sagaId(old));
   if (next !== key && kept) { DB.remove(sagaId(old)); DB.put({ ...sagaRecord(name), name, closed: kept.closed, dropped: kept.dropped, asked: kept.asked }); }
   setSagaTotal(name, total);
+  renameSagaRefs(key, next);
   for (const type of ['collection', 'goal']) for (const c of DB.all(type)) {
     if (c.field === 'saga' && norm(c.value) === key && c.value !== name) DB.put({ ...c, value: name });
   }

@@ -270,7 +270,7 @@ const MARKS = [
   ['Deseos', '#8d84a0', ico('<path d="M5 11h14v9H5zM4 7.500h16V11H4zM12 7.500V20M12 7.500C9 7.500 7 6 8 4.500s3 0 4 3c1-3 3-4.500 4-3s-1 3-4 3z"/>')]
 ];
 const marks = () => `<div class="marks">${MARKS.map(([name, color, icon]) => `<button type="button" class="mark${lib.status === name ? ' on' : ''}" style="background:${color}" data-act="lib-status" data-id="${name}" aria-label="${name}" title="${name}" aria-pressed="${lib.status === name}">${icon}${lib.status === name ? `<span>${name}</span>` : ''}</button>`).join('')}</div>`;
-const LIBNAV = [['biblioteca', 'Libros'], ['sagas', 'Sagas'], ['colecciones', 'Listas'], ['autores', 'Autores'], ['colaboraciones', 'Colabs']];
+const LIBNAV = [['biblioteca', 'Libros'], ['sagas', 'Sagas'], ['universos', 'Universos'], ['colecciones', 'Listas'], ['autores', 'Autores'], ['colaboraciones', 'Colabs']];
 const libHead = on => `<nav class="libtabs">${LIBNAV.map(([p, t]) => `<a href="#/${p}" class="${p === on ? 'on' : ''}"${p === on ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
 const haystack = w => [w.title, w.baseTitle, w.originalTitle, w.saga, ...(w.authors || []), ...(w.tags || []), ...(w.genres || []), ...(w.settings || []), ...editionsOf(w).flatMap(e => [e.title, e.isbn, e.publisher])].join(' ');
 function quickSearch() {
@@ -457,6 +457,7 @@ const tabs = {
     return `<div class="istats">${stat(stars(w.rating) || '—', 'Valoración')}${stat(esc(statusOf(w)), 'Estado')}${stat(readingsOf(w).filter(r => r.status === 'Leído').length, 'Veces leído')}</div>
     <h4 class="ihead">El libro</h4><dl class="idata">${row('Autor/a', authorsText(w))}${row('Saga', w.saga && w.saga + (numberLabel(w) ? ' ' + numberLabel(w) : ''))}${row('Publicado', published(mainEdition(w) || {}))}${row('Título original', w.originalTitle)}</dl>
     ${tagline ? `<h4 class="ihead">Etiquetas</h4><div class="chips">${tagline}</div><div class="tlegend">${legend}</div>` : ''}
+    ${connBlock('w:' + w.id)}
     ${copies.length ? `<h4 class="ihead">Tu ejemplar</h4>${copies.map(({ c, e }) => `<div class="icopy"><div class="between"><b>${esc([e.language, isDigital(e) ? e.format : e.binding || e.format].filter(Boolean).join(' · '))}</b>${c.state === 'En propiedad' ? '' : `<span class="chip on">${esc(c.state)}</span>`}</div><div class="small muted">${esc([e.publisher, (e.published || '').slice(0, 4) || e.year, isDigital(e) && c.platform].filter(Boolean).join(' · '))}${c.preordered ? '<br>Preventa: ' + fdate(c.preordered) : ''}${c.state === 'En preventa' ? '<br>' + releaseOf(c).label : ''}${c.bought ? '<br>' + (c.state === 'Colaboración' ? 'Recibido' : ['Prestado', 'Devuelto'].includes(c.state) ? 'Prestado' : 'Adquirido') + ' el ' + fdate(c.bought) : ''}</div></div>`).join('')}` : ''}
     ${w.synopsis ? `<details class="ifold"><summary>Sinopsis</summary><div class="pre">${esc(w.synopsis.replace(/<[^>]+>/g, ''))}</div></details>` : ''}${w.characters ? `<h4 class="ihead">Personajes favoritos</h4><div class="pre">${esc(w.characters)}</div>` : ''}
     <h4 class="ihead">Mis listas</h4><div class="chips">${DB.all('collection').filter(c => collectionItems(c).some(x => x.w.id === w.id)).map(c => `<a class="chip" href="#/colecciones/${c.id}">${esc(c.name)}</a>`).join('') || '<span class="muted small">Todavía en ninguna.</span>'}</div>
@@ -509,7 +510,7 @@ function ratingBlock(w) {
   const modes = vols.length ? `<div class="chips ratemode">${[['work', 'Obra'], ['vols', 'Volúmenes']].map(([v, t]) => `<button type="button" class="chip${(v === 'vols') === each ? ' on fchip' : ' fchip'}" data-act="rate-mode" data-id="${w.id}" data-v="${v}" aria-pressed="${(v === 'vols') === each}">${t}</button>`).join('')}</div>` : '';
   const said = num(w.rating) ? String(num(w.rating)).replace('.', ',') + ' de 5' : 'Sin valorar';
   return `<div class="vbox"><h3>Mi valoración</h3>${modes}${each
-    ? vols.map(n => `<div class="tomerow"><b>#${n}</b>${rateHTML('vol:' + n, w.volRatings?.[n])}</div>`).join('') + (num(w.rating) ? `<p class="vsaid">Media del volumen: ${said}</p>` : '')
+    ? vols.map(n => `<div class="tomerow"><b>#${showNumber(n)}</b>${rateHTML('vol:' + n, w.volRatings?.[n])}</div>`).join('') + (num(w.rating) ? `<p class="vsaid">Media del volumen: ${said}</p>` : '')
     : `<div class="vstars">${rateHTML('work', w.rating)}</div><p class="vsaid">${said}</p>`}</div>`;
 }
 V.libro = (id, tab = 'info') => {
@@ -537,11 +538,13 @@ let sagaFilter = '';
 function sagaInfo(key) {
   const books = sagaBooks(key), name = books[0].saga;
   const covered = coveredTomes(books), main = books.filter(w => !isExtra(w)), counted = main.length ? main : books;
-  const isRead = w => wasRead(w) || covered.has(num(w.sagaNumber));
+  // Los extras de un recopilatorio no suman al total (salvo que la saga solo tenga extras).
+  const inside = w => volumesOf(w).filter(n => !main.length || !extraNumber(n));
+  const isRead = w => wasRead(w) || (volumesOf(w).length ? inside(w).every(n => covered.has(n)) : String(w.sagaNumber ?? '') !== '' && covered.has(num(w.sagaNumber)));
   // Cada número de la saga cuenta una vez, venga suelto o dentro de un recopilatorio.
   const slots = new Map();
   for (const w of counted) {
-    const vols = volumesOf(w);
+    const vols = inside(w);
     for (const n of vols.length ? vols : [String(w.sagaNumber ?? '').trim() === '' ? w.id : num(w.sagaNumber)]) slots.set(n, !!slots.get(n) || covered.has(n) || (!vols.length && wasRead(w)));
   }
   const read = [...slots.values()].filter(Boolean).length, total = Math.max(sagaTotal(name), slots.size);
@@ -921,7 +924,7 @@ function settingsView() {
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
   ${drivePanel()}
-  <p class="tiny muted">Mi biblioteca · versión 11.26</p>
+  <p class="tiny muted">Mi biblioteca · versión 11.27</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Orden de las pantallas</h3><p class="small muted">Sube, baja u oculta las secciones.</p><div class="row">${btn('organize', 'Organizar Inicio', 'home')}${btn('organize', 'Organizar Perfil', 'profile')}</div></div>
   <div class="panel"><h3>Nombres y etiquetas</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${[...Object.entries(TAXO), ...Object.entries(EDTAXO)].map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
