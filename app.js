@@ -184,6 +184,9 @@ const ACTIONS = {
   shelf: kind => showShelf(kind),
   saga: key => showSaga(key),
   bar: i => showBar(+i),
+  'author-info': name => editAuthorInfo(name),
+  'authors-fill': id => fillAuthors(id === 'year' ? uniq(finished().filter(r => (r.finish || '').startsWith(stats.year)).flatMap(r => peopleOf(DB.get(r.workId)))) : null),
+  'authors-unread': (id, el) => { authorsUI.unread = !authorsUI.unread; el.classList.toggle('on', authorsUI.unread); el.setAttribute('aria-pressed', authorsUI.unread); $('#authorResults').innerHTML = authorResults(); },
   pens: name => editPens(name),
   'pens-sign': name => signBooks(namesOf(name)),
   'list-add': id => addToLists(DB.get(id)),
@@ -270,12 +273,14 @@ function bind() {
   view.addEventListener('input', e => {
     const fold = e.target.closest('.tfold');
     if (fold) { fold.classList.toggle('has', !!e.target.value.trim()); $('small', fold).textContent = foldPreview(e.target.value); }
+    if ('authorq' in e.target.dataset) { authorsUI.q = e.target.value; $('#authorResults').innerHTML = authorResults(); }
     if (e.target.dataset.lib === 'q') { lib.q = e.target.value; $('#libResults').innerHTML = libResults(); }
     if ('size' in e.target.dataset) { store.set('size', +e.target.value); document.documentElement.style.setProperty('--cover', e.target.value + 'px'); }
   });
   view.addEventListener('change', async e => {
     const t = e.target, d = t.dataset;
     if (d.lib && d.lib !== 'q') { lib[d.lib] = t.value; $('#libResults').innerHTML = libResults(); }
+    if (d.authorf) { authorsUI[d.authorf] = t.value; t.classList.toggle('on', d.authorf !== 'sort' && !!t.value); $('#authorResults').innerHTML = authorResults(); }
     if ('year' in d) { stats.year = t.value; App.refresh(); }
     if (d.pickf) { pick[d.pickf] = t.value; App.refresh(); }
     if ('driveclient' in d) {
@@ -291,7 +296,7 @@ function bind() {
     if (d.check) { DB.put({ ...DB.get(d.id), [d.check]: t.checked }); if (d.check.startsWith('collab')) App.refresh(); }
     if ('sagafilter' in d) { sagaFilter = t.value; App.refresh(); }
     if ('collabfrom' in d) { collabUI.from = t.value; App.refresh(); }
-    if (d.author !== undefined) DB.put({ ...DB.all('author').find(a => a.name === d.author), type: 'author', name: d.author, bio: t.value });
+    if (d.author !== undefined) DB.put({ ...authorRecord(d.author), type: 'author', name: authorRecord(d.author)?.name || d.author, bio: t.value });
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
     if ('import' in d && t.files[0]) {
       try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); fixPages(); migrateCollab(); App.refresh(); }

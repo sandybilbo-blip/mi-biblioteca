@@ -537,7 +537,7 @@ const Kinds = {
           author ? Art.gap(8) : null,
           author ? { h: 56, draw: top => {
             panel(14, top, 242, 56);
-            Art.write(c, 'MI AUTORA DEL AÑO', 24, top + 13, 8, { align: 'left', color: Art.ACCENT, spacing: 1.5 });
+            Art.write(c, authorRecord(author[0])?.gender === 'Hombre' ? 'MI AUTOR DEL AÑO' : 'MI AUTORA DEL AÑO', 24, top + 13, 8, { align: 'left', color: Art.ACCENT, spacing: 1.5 });
             Art.write(c, Art.wrap(c, author[0], 126, 13, { serif: true }, 1)[0], 24, top + 29, 13, { serif: true, align: 'left' });
             Art.write(c, author[1] === 1 ? '1 libro' : author[1] + ' libros', 24, top + 45, 9, { align: 'left', color: Art.MUTED });
             books.slice(0, 3).forEach((w, i) => Art.cover(c, s.book(w, readingFor(w)), 162 + i * 29, top + 9, 25, 38));

@@ -1403,6 +1403,30 @@ function replaceValue(key, old, next) {
 
 /* ---------- pseudónimos ---------- */
 const authorRecord = name => DB.all('author').find(a => norm(a.name) === norm(name));
+/* Género y nacionalidad: opcionales y una vez por persona (valen para todos sus nombres). */
+const GENDERS = ['Mujer', 'Hombre', 'No binario', 'Dúo o varios'];
+const NATIONS = 'Alemana,Argentina,Australiana,Austriaca,Belga,Bielorrusa,Boliviana,Brasileña,Británica,Búlgara,Canadiense,Checa,Chilena,China,Colombiana,Coreana,Costarricense,Croata,Cubana,Danesa,Dominicana,Ecuatoriana,Egipcia,Escocesa,Eslovaca,Eslovena,Española,Estadounidense,Estonia,Filipina,Finlandesa,Francesa,Galesa,Georgiana,Griega,Guatemalteca,Hondureña,Húngara,India,Indonesia,Inglesa,Iraní,Irlandesa,Islandesa,Israelí,Italiana,Jamaicana,Japonesa,Keniana,Libanesa,Lituana,Malasia,Marroquí,Mexicana,Neerlandesa,Neozelandesa,Nicaragüense,Nigeriana,Noruega,Pakistaní,Palestina,Panameña,Paraguaya,Peruana,Polaca,Portuguesa,Puertorriqueña,Rumana,Rusa,Salvadoreña,Serbia,Singapurense,Siria,Sudafricana,Sueca,Suiza,Tailandesa,Taiwanesa,Turca,Ucraniana,Uruguaya,Venezolana,Vietnamita'.split(',');
+const nationList = () => uniq([...NATIONS, ...DB.all('author').flatMap(a => a.nations || [])]).sort((a, b) => a.localeCompare(b, 'es'));
+function saveAuthorInfo(name, gender, nations) {
+  const a = authorRecord(name), known = nationList();
+  nations = uniq(nations.map(n => known.find(k => norm(k) === norm(n)) || n[0].toUpperCase() + n.slice(1)));
+  if ((a?.gender || '') === gender && (a?.nations || []).join() === nations.join()) return;
+  DB.put({ ...a, type: 'author', name: a?.name || name, gender, nations });
+}
+function editAuthorInfo(name) {
+  const a = authorRecord(name) || {};
+  formModal(name, [['gender', 'Género (opcional)', 'select', { full: true, options: [['', 'Sin indicar'], ...GENDERS] }], ['nations', 'Nacionalidad (opcional; puedes poner más de una)', 'picker', { suggest: nationList() }]],
+    { gender: a.gender || '', nations: (a.nations || []).join(', ') }, v => { saveAuthorInfo(name, v.gender, list(v.nations)); toast('Guardado'); });
+}
+/* Varios autores seguidos: cada fila se guarda sola. */
+function fillAuthors(only) {
+  const people = authorList().filter(a => (!only || only.includes(a.name)) && (!a.info.gender || !a.info.nations?.length)).sort((a, b) => b.read - a.read || a.name.localeCompare(b.name, 'es'));
+  if (!people.length) return toast('Ya están todos completos.');
+  const save = row => saveAuthorInfo(row.dataset.name, $('select', row).value, list($('input', row).value));
+  const m = modal('Completar datos', `<p class="small muted">Rellena solo lo que quieras. Se guarda solo; lo que dejes vacío no sale en ningún sitio.</p><datalist id="dl-nations">${nationList().map(n => `<option value="${esc(n)}">`).join('')}</datalist><div class="afill">${people.map(a => `<div data-name="${esc(a.name)}">${avatar(a.name)}<b>${esc(a.name)}</b><select aria-label="Género de ${esc(a.name)}">${[['', 'Género'], ...GENDERS.map(g => [g, g])].map(([k, t]) => `<option value="${esc(k)}"${(a.info.gender || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select><input type="text" list="dl-nations" value="${esc((a.info.nations || []).join(', '))}" placeholder="Nacionalidad" aria-label="Nacionalidad de ${esc(a.name)}" autocomplete="off"></div>`).join('')}</div><div class="actions"><button type="button" class="btn primary" data-close>Listo</button></div>`,
+    { onClose: () => { $$('.afill > div', m).forEach(save); App.refresh(); } });
+  m.addEventListener('change', e => { const row = e.target.closest('.afill > div'); if (row) save(row); });
+}
 /* Deja en un solo registro los nombres de una persona y sus notas. Con un solo nombre, los separa. */
 function savePens(before, names) {
   const keep = authorRecord(names[0]), group = new Set(names.map(norm)), joined = n => splitNames(n).length > 0 && splitNames(n).every(p => group.has(norm(p)));
@@ -1410,7 +1434,8 @@ function savePens(before, names) {
   // Un nombre está en un solo grupo.
   for (const a of DB.all('author')) if (a.alias?.length && !group.has(norm(a.name))) { const alias = a.alias.filter(n => !group.has(norm(n))); if (alias.length !== a.alias.length) DB.put({ ...a, alias }); }
   const bio = uniq(old.filter(a => group.has(norm(a.name)) || joined(a.name) || a.alias?.some(n => group.has(norm(n)))).map(a => (a.bio || '').trim())).join('\n');
-  DB.put({ ...keep, type: 'author', name: names[0], bio, alias: names.slice(1) });
+  const from = [keep, ...old].filter(Boolean), gender = from.find(a => a.gender)?.gender || '', nations = from.find(a => a.nations?.length)?.nations || [];
+  DB.put({ ...keep, type: 'author', name: names[0], bio, gender, nations, alias: names.slice(1) });
   for (const a of old) if (a.id !== keep?.id && (group.has(norm(a.name)) || joined(a.name))) DB.remove(a.id);
   // Al separar, los que salen del grupo dejan de estar unidos a él.
   for (const n of before) if (!group.has(norm(n))) { const a = authorRecord(n); if (a?.alias?.length) DB.put({ ...a, alias: [] }); }
@@ -1423,7 +1448,7 @@ function renameAuthor(old, next) {
   if (!next) { if (rest.length) DB.put({ ...from, name: rest[0], alias: rest.slice(1) }); return; }
   const to = authorRecord(next);
   if (!to || to.id === from.id) return void DB.put({ ...from, name: next, alias: rest });
-  DB.put({ ...to, bio: uniq([to.bio, from.bio]).join('\n'), alias: uniq([...(to.alias || []), ...rest]).filter(n => norm(n) !== norm(next)) }); DB.remove(from.id);
+  DB.put({ ...to, gender: to.gender || from.gender || '', nations: to.nations?.length ? to.nations : from.nations || [], bio: uniq([to.bio, from.bio]).join('\n'), alias: uniq([...(to.alias || []), ...rest]).filter(n => norm(n) !== norm(next)) }); DB.remove(from.id);
 }
 /* Unir los nombres con los que firma una misma persona. */
 function editPens(name) {

@@ -1025,3 +1025,25 @@ button.tile{text-align:left;font:inherit;color:inherit;cursor:pointer}
 @media(max-width:600px){.bhead{gap:15px;padding:16px;border-radius:22px;align-items:flex-start}.bhead>.cover{width:104px}.bhead h2{font-size:26px;padding-right:32px}.bhead>.btn.round{right:10px;top:10px}.bhead .ratefav{margin:5px 0 8px}.bhead .ratefav .stars{font-size:18px}.bauthor{font-size:14.5px}}
 .binfo .ihead .linkbtn{font:14px/1.4 Inter,system-ui,sans-serif}
 @media(max-width:600px){.modal:not(.sharemodal)::after{margin-left:-17px;margin-right:-17px;bottom:-18px}}
+/* autores */
+.avatar{--d:58px;width:var(--d);height:var(--d);flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font:600 calc(var(--d)*.41)/1 var(--serif);background:linear-gradient(145deg,#ffffff40,#ffffff00) var(--tone);box-shadow:inset 0 0 0 2px #ffffff59,0 5px 14px #5a3d5530}
+.gold{color:var(--gold);font-style:normal;white-space:nowrap}
+.attl{font:italic 500 24px/1.2 var(--serif);color:#5e4474;min-width:0;overflow-wrap:anywhere}.attl button{font:inherit;color:inherit;padding:0;text-align:left}.attl button:hover{text-decoration:underline;text-underline-offset:4px}
+.ahead{margin:26px 0 12px;flex-wrap:nowrap}.ahead>span{flex:none}.libtabs+.ahead{margin-top:18px}
+.atop{padding:20px 12px;border-radius:26px;background:linear-gradient(165deg,#efe6fc,#fbe7f1)}
+.atop .mcovers{display:flex;flex:1;flex-wrap:nowrap;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px 0 4px;margin:0}.atop .mcovers::-webkit-scrollbar{display:none}
+.atop .mcovers a{flex:1 0 132px;max-width:230px;margin:0 auto;display:flex;flex-direction:column;align-items:center;text-align:center;text-decoration:none;color:inherit;min-width:0;width:auto}
+.atop .avatar{--d:84px;margin-bottom:9px}.atop b{font:600 18px/1.1 var(--serif);overflow-wrap:anywhere}.atop small{color:var(--muted);font-size:12px;margin-top:4px}
+.abar{display:flex;gap:9px;margin-top:22px}.abar input{flex:1}.abar select{width:auto;flex:none;max-width:46%}
+.afilters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}.afilters select,.afilters button:not(.linkbtn){width:auto;padding:6px 12px;border-radius:99px;border:1px solid var(--line);background:#fff;color:#736980;font-size:13px}.afilters .on:not(.linkbtn){background:var(--pale);border-color:#d9c8ea;color:var(--purple-d)}.afilters .linkbtn{margin-left:auto}
+.acards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.acard{display:flex;align-items:center;gap:13px;min-width:0;padding:14px;border-radius:20px;background:#fff;color:inherit;text-decoration:none;box-shadow:0 2px 4px #5a3d5510,0 8px 20px #5a3d5518}
+.amid{flex:1;min-width:0}.amid b{display:block;font:600 20px/1.12 var(--serif);overflow-wrap:anywhere}.amid small{display:block;color:var(--muted);font-size:12.5px;line-height:1.4;margin-top:2px}
+.arow>.avatar{--d:42px}
+.ahero{margin-top:14px}.ahero .avatar{--d:132px}.atags{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.atags span{background:#ffffffc4;border-radius:99px;padding:5px 13px;font-size:13px}
+.asince{color:var(--muted);font-size:14px;margin:14px 2px 0}.asince a{font:italic 500 18px var(--serif);color:var(--ink);text-decoration:none}.asince a:hover{text-decoration:underline}
+.asign{display:flex;align-items:baseline;gap:10px;margin:34px 0 -8px;padding-bottom:6px;border-bottom:1px solid var(--line)}.asign h3{font:600 26px/1.1 var(--serif)}
+.abooks .waiting .cover{opacity:.55}
+.afill>div{display:grid;grid-template-columns:auto minmax(0,1fr) 128px 150px;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.afill .avatar{--d:38px}.afill b{font:600 18px/1.1 var(--serif);overflow-wrap:anywhere}.afill select,.afill input{padding:8px 10px;font-size:14px}
+@media(max-width:1000px){.acards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.acards{grid-template-columns:minmax(0,1fr);gap:10px}.atop{padding:16px 6px}.atop .mcovers a{flex:0 0 112px;margin:0}.atop .avatar{--d:72px}.ahero .avatar{--d:78px}.afill>div{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr)}.afill b{grid-column:2/-1}.afill .avatar{grid-row:1/3}.afill select{grid-column:2}}
