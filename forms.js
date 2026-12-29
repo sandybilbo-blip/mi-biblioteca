@@ -1046,9 +1046,8 @@ function showSaga(key) {
     return `<a class="sbook ${cls}${isExtra(w) ? ' extra' : ''}" href="#/libro/${w.id}" title="${esc(w.title)}" aria-label="${n ? '#' + esc(n) + ' ' : ''}${esc(w.title)}: ${text}"><span class="scover">${workCover(w)}</span><b>${n ? '#' + esc(n) : ''}</b><small>${text}</small></a>`;
   }).join('');
   const icon = (cls, on, title, content) => `<button type="button" class="pencil ${cls}${on ? ' on' : ''}" aria-label="${title}" title="${title}">${content}</button>`;
-  const m = modal(name, `<p class="sagasub">${read} de ${total} leídos${state ? ' · ' + state : ''}</p><div class="sagabar"><i style="width:${total ? Math.min(100, read / total * 100) : 0}%"></i></div>
+  const m = modal(name, `<p class="sagasub">${read} de ${total} leídos${state ? ' · ' + state : ''}${universesWith(sagaRef(key)).map(u => ` · <a href="#/universos/${u.id}">✦ ${esc(u.name)}</a>`).join('')}</p><div class="sagabar"><i style="width:${total ? Math.min(100, read / total * 100) : 0}%"></i></div>
   <div class="shelves">${shelf}</div>
-  <div class="sagacon"><div class="between"><span>${linksOf(sagaRef(key)).length ? 'Conectada con' : 'Sin conexiones'}</span><button type="button" class="linkbtn" data-act="link-new" data-id="${esc(sagaRef(key))}">＋ Vincular</button></div>${linkRows(sagaRef(key))}${universesWith(sagaRef(key)).map(u => `<a class="chip unichip" href="#/universos/${u.id}">✦ ${esc(u.name)}</a>`).join('')}</div>
   <div class="sagaacts">${completeSaga(key) ? shareBtn('saga', key) : '<span></span>'}<span class="marksaga">${icon('sclose', done, done ? 'Desmarcar como terminada' : 'Marcar como terminada', '✓')}${icon('sdrop', dropped, dropped ? 'Volver a seguirla' : 'Abandonar la saga', '✕')}${icon('sedit', false, 'Editar saga', ICONS['✎'][0])}</span></div>`);
   $('.modal', m).classList.add('sagamodal');
   m.addEventListener('click', e => { if (e.target === m) m.close(); });
