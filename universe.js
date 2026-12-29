@@ -50,6 +50,22 @@ function linksOf(ref) {
 }
 const linkRows = ref => linksOf(ref).map(({ link, me, other }) => `<div class="conrow"><span class="conwho">${me !== ref ? `<small>${esc(refName(me))} →</small>` : ''}<b>${esc(refName(other))}</b>${sagaKeyOf(other) && other[0] !== 's' ? `<small>${esc(refName(sagaRef(sagaKeyOf(other))))}</small>` : ''}</span><span class="contype">${LINK_TYPES[link.t]}</span><button type="button" class="btn small round" data-act="link-edit" data-id="${link.id}|${esc(ref)}" aria-label="Editar conexión con ${esc(refName(other))}" title="Editar conexión">${ICONS['✎'][0]}</button></div>`).join('');
 const universesWith = ref => universes().filter(u => uniNodes(u).some(x => x.k === ref || (ref[0] === 'w' && refKeys(ref).some(k => x.k === sagaRef(k)))));
+/* En la ventana de la saga: con qué se conecta, en una línea, y la lista para cambiarlo. Funciona sin universos. */
+const CHAIN = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.700 0l3.200-3.200a4 4 0 0 0-5.700-5.700L12 6.300M14 10a4 4 0 0 0-5.700 0l-3.200 3.200a4 4 0 0 0 5.700 5.700L12 17.700"/></svg>';
+function sagaLinksLine(key) {
+  const names = uniq(linksOf(sagaRef(key)).map(({ other }) => refName(other, other[0] === 'g'))), shown = names.slice(0, 2), more = names.length - shown.length;
+  return names.length ? `<button type="button" class="linkbtn slinks">Conectada con ${esc(shown.join(more ? ', ' : ' y '))}${more ? ` y ${more} más` : ''}</button>` : '';
+}
+function showLinks(key) {
+  const m = modal('Conexiones', `<p class="small muted">De ${esc(refName(sagaRef(key)))} y sus libros.</p>${linkRows(sagaRef(key))}<div class="actions"><button type="button" class="btn" data-link>＋ Vincular</button><button type="button" class="btn primary" data-close>Listo</button></div>`);
+  $('.modal', m).classList.add('refmodal');
+  m.addEventListener('click', e => { if (e.target === m) m.close(); if (e.target.closest('[data-link]')) { m.close(); linkForm({ a: sagaRef(key) }); } });
+}
+/* Si debajo está abierta la ventana de una saga, se vuelve a dibujar con los cambios. */
+function redrawSaga() {
+  const old = $('.sagamodal')?.closest('.back'); if (!old) return;
+  old.close(); showSaga(old.dataset.saga);
+}
 /* Bloque de la ficha del libro: solo si hay algo que contar. */
 function connBlock(ref) {
   const rows = linkRows(ref), inside = universesWith(ref);
@@ -442,7 +458,7 @@ function changeHeading(what) {
 /* ---------- ventanas ---------- */
 function undoToast(text, undo) {
   toast(text, 7000); const box = $('.toast'), b = document.createElement('button');
-  b.type = 'button'; b.textContent = 'Deshacer'; b.onclick = () => { undo(); box.remove(); App.refresh(); };
+  b.type = 'button'; b.textContent = 'Deshacer'; b.onclick = () => { undo(); box.remove(); App.refresh(); redrawSaga(); };
   box.classList.add('undo'); box.append(b);
 }
 /* Al tocar una saga, un libro o un hueco del mapa. */
@@ -491,9 +507,10 @@ function linkForm({ id = '', a = '', universe = '' }) {
   set(1, first); set(2, second); type.value = cur?.t || 's'; hint();
   [1, 2].forEach(i => tp(i).onchange = () => fill(i)); type.onchange = hint;
   const close = () => { m.close(); App.refresh(); };
+  const done = (text, undo) => { redrawSaga(); undoToast(text, undo); };
   if (cur) {
     $('[data-flip]', m).onclick = () => { const x = bk(1).value, y = bk(2).value; set(1, y); set(2, x); };
-    $('[data-del]', m).onclick = () => { const old = DB.get(id); DB.remove(id); close(); undoToast('Conexión eliminada', () => DB.put({ ...old })); };
+    $('[data-del]', m).onclick = () => { const old = DB.get(id); DB.remove(id); close(); done('Conexión eliminada', () => DB.put({ ...old })); };
   }
   $('form', m).onsubmit = e => {
     e.preventDefault(); const x = bk(1).value, y = bk(2).value;
@@ -503,7 +520,7 @@ function linkForm({ id = '', a = '', universe = '' }) {
     const twin = allLinks().find(l => l.id !== id && ((l.a === x && l.b === y) || (l.a === y && l.b === x)));
     if (twin) return toast('Esa conexión ya existe. Tócala para cambiarla.');
     const old = id && { ...DB.get(id) }, saved = DB.put({ ...(old || {}), type: 'link', a: x, b: y, t: type.value });
-    close(); undoToast(old ? 'Conexión cambiada' : 'Conexión creada', () => old ? DB.put(old) : DB.remove(saved.id));
+    close(); done(old ? 'Conexión cambiada' : 'Conexión creada', () => old ? DB.put(old) : DB.remove(saved.id));
   };
 }
 /* Nombre y contenido de un universo. */

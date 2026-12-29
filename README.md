@@ -1,4 +1,4 @@
-# Mi biblioteca · versión 11.31
+# Mi biblioteca · versión 11.32
 
 Tu biblioteca personal: obras, ediciones, ejemplares, lecturas, diario, estadísticas y colecciones.
 Gratis, sin anuncios y sin cuentas obligatorias.

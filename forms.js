@@ -349,15 +349,15 @@ function addBook(preset = {}) {
   const closeOrig = m.close; m.close = () => { stop?.(); closeOrig(); };
   $$('[data-close]', m).forEach(b => b.addEventListener('click', () => stop?.()));
   linkSagaTotal(m);
-  // Al elegir una saga que ya existe, trae sus géneros y tropes (se pueden quitar).
+  // Al elegir una saga que ya existe, trae sus géneros, tropes y ambientación (se pueden quitar).
   const added = { genres: [], tags: [], settings: [] };
   const fillFromSaga = () => {
     const books = el('isSaga').checked && el('saga').value ? sagaBooks(norm(el('saga').value)) : [];
     for (const k of ['genres', 'tags', 'settings']) {
-      const mine = list(el(k).value).filter(v => !added[k].includes(v));
-      // En tropes, solo los que comparten todos los libros de la saga que tengan alguno apuntado.
+      const mine = list(el(k).value).filter(v => !added[k].some(x => norm(x) === norm(v)));
+      // Solo los que comparten todos los libros de la saga que tengan alguno apuntado.
       const lists = books.map(w => w[k] || []).filter(l => l.length);
-      const from = k === 'tags' ? uniq(lists[0] || []).filter(v => lists.every(l => l.some(x => norm(x) === norm(v)))) : uniq(books.flatMap(w => w[k] || []));
+      const from = uniq(lists[0] || []).filter(v => lists.every(l => l.some(x => norm(x) === norm(v))));
       added[k] = from.filter(v => !mine.some(x => norm(x) === norm(v)));
       m.querySelector(`[data-picker=${k}]`).set([...mine, ...added[k]].join(', '));
     }
@@ -1076,10 +1076,12 @@ function showSaga(key) {
     return `<a class="sbook ${cls}${isExtra(w) ? ' extra' : ''}" href="#/libro/${w.id}" title="${esc(w.title)}" aria-label="${n ? '#' + esc(n) + ' ' : ''}${esc(w.title)}: ${text}"><span class="scover">${workCover(w)}</span><b>${n ? '#' + esc(n) : ''}</b><small>${text}</small></a>`;
   }).join('');
   const icon = (cls, on, title, content) => `<button type="button" class="pencil ${cls}${on ? ' on' : ''}" aria-label="${title}" title="${title}">${content}</button>`;
-  const m = modal(name, `<p class="sagasub">${read} de ${total} leídos${state ? ' · ' + state : ''}${universesWith(sagaRef(key)).map(u => ` · <a href="#/universos/${u.id}">✦ ${esc(u.name)}</a>`).join('')}</p><div class="sagabar"><i style="width:${total ? Math.min(100, read / total * 100) : 0}%"></i></div>
+  const m = modal(name, `<p class="sagasub">${read} de ${total} leídos${state ? ' · ' + state : ''}${universesWith(sagaRef(key)).map(u => ` · <a href="#/universos/${u.id}">✦ ${esc(u.name)}</a>`).join('')}</p>${sagaLinksLine(key)}<div class="sagabar"><i style="width:${total ? Math.min(100, read / total * 100) : 0}%"></i></div>
   <div class="shelves">${shelf}</div>
-  <div class="sagaacts">${completeSaga(key) ? shareBtn('saga', key) : '<span></span>'}<span class="marksaga">${icon('sclose', done, done ? 'Desmarcar como terminada' : 'Marcar como terminada', '✓')}${icon('sdrop', dropped, dropped ? 'Volver a seguirla' : 'Abandonar la saga', '✕')}${icon('sedit', false, 'Editar saga', ICONS['✎'][0])}</span></div>`);
-  $('.modal', m).classList.add('sagamodal');
+  <div class="sagaacts">${completeSaga(key) ? shareBtn('saga', key) : '<span></span>'}<span class="marksaga">${icon('slink', false, 'Conectar con otra saga o libro', CHAIN)}${icon('sclose', done, done ? 'Desmarcar como terminada' : 'Marcar como terminada', '✓')}${icon('sdrop', dropped, dropped ? 'Volver a seguirla' : 'Abandonar la saga', '✕')}${icon('sedit', false, 'Editar saga', ICONS['✎'][0])}</span></div>`);
+  $('.modal', m).classList.add('sagamodal'); m.dataset.saga = key;
+  $('.slink', m).onclick = () => linkForm({ a: sagaRef(key) });
+  const linked = $('.slinks', m); if (linked) linked.onclick = () => showLinks(key);
   m.addEventListener('click', e => { if (e.target === m) m.close(); });
   const mark = (change, text) => { DB.put({ ...sagaRecord(name), ...change }); m.close(); toast(text); App.refresh(); setTimeout(() => showSaga(key)); };
   $('.sclose', m).onclick = () => mark(done ? { closed: 0 } : { closed: info.total, dropped: false }, done ? 'Ya no está marcada como terminada.' : info.read >= info.total ? 'Saga terminada 🎉' : 'Marcada: saldrá terminada cuando la leas entera.');
