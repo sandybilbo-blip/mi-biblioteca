@@ -141,6 +141,28 @@ const readCount = works => works.reduce((a, w) => {
   const reads = readingsOf(w);
   return a + (volumesOf(w).length ? new Set(reads.flatMap(r => tomesDone(r, w).map(t => t.n))).size : reads.some(r => r.status === 'Leído') ? 1 : 0);
 }, 0);
+/* Pseudónimos: el registro del nombre principal guarda los demás en «alias». En cada libro sigue solo su firma. */
+function penNames() {
+  let map = DB.cache.get('pens');
+  if (!map) {
+    map = new Map();
+    for (const a of DB.all('author')) if (a.alias?.length) { const names = uniq([a.name, ...a.alias]); for (const n of names) if (!map.has(norm(n))) map.set(norm(n), names); }
+    DB.cache.set('pens', map);
+  }
+  return map;
+}
+/* «Onley James/Nolah Harker» escrito como un solo autor. */
+const splitNames = name => { const l = uniq(String(name).split(/\s*[\/|]\s*/)); return l.length > 1 ? l : []; };
+/* Todos los nombres de una persona, el principal primero. */
+function namesOf(name) {
+  const map = penNames(), found = map.get(norm(name)); if (found) return found;
+  const parts = map.size ? splitNames(name).map(p => map.get(norm(p))) : [];
+  return parts.length && parts.every(p => p && p === parts[0]) ? parts[0] : [name];
+}
+const mainName = name => namesOf(name)[0];
+const peopleOf = w => uniq((w.authors || []).map(mainName));
+/* Texto para buscar: la firma del libro y los otros nombres de quien lo escribe. */
+const authorFind = w => uniq((w.authors || []).flatMap(a => [a, ...namesOf(a)])).join(', ');
 const authorsText = w => (w.authors || []).join(', ') || 'Autor desconocido';
 function statusOf(w) {
   const r = readingsOf(w);

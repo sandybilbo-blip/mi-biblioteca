@@ -272,7 +272,7 @@ function addBook(preset = {}) {
     if (!omniOk({ ...v, isOmni: v.isOmni && v.isSaga })) return false;
     const existing = v.existing && DB.get(v.existing);
     if (!existing) {
-      const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(w.authors?.[0]) === norm(list(v.authors)[0]));
+      const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(mainName(w.authors?.[0] || '')) === norm(mainName(list(v.authors)[0] || '')));
       if (same) {
         const other = askFirst(m, 'same-' + same.id, `Ya tienes «${same.title}».\n\n¿Lo añado como otra edición del mismo libro?`, { title: 'Libro repetido', yes: 'Otra edición', no: 'Libro aparte', icon: '📚' });
         if (other === undefined) return false;
@@ -1084,7 +1084,7 @@ function pickNext() {
   const m = modal('Mis próximas lecturas', `<p class="small muted">Elige hasta 3. Para una relectura, búscala por su título.</p><input placeholder="Buscar…" aria-label="Buscar libro"><div id="picks" class="covergrid"></div><div class="actions"><button class="btn primary" data-save>Guardar</button></div>`);
   const draw = q => {
     const text = norm(q);
-    const shown = all.filter(w => { const s = statusOf(w); return (s === 'Pendiente' || chosen.has(w.id) || (text && s === 'Leído')) && norm(titlesOf(w) + ' ' + authorsText(w)).includes(text); });
+    const shown = all.filter(w => { const s = statusOf(w); return (s === 'Pendiente' || chosen.has(w.id) || (text && s === 'Leído')) && norm(titlesOf(w) + ' ' + authorFind(w)).includes(text); });
     $('#picks', m).innerHTML = shown.map(w => `<label class="coverpick" title="${esc(w.title + ' — ' + authorsText(w))}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}${statusOf(w) === 'Leído' ? ' · <b>Leído</b>' : ''}</small></label>`).join('') || '<p class="muted">No hay libros que coincidan.</p>';
   };
   $('input', m).oninput = e => draw(e.target.value);
@@ -1167,7 +1167,7 @@ function matches(w, field, value) {
     case 'genre': return (w.genres || []).some(g => norm(g) === v);
     case 'tag': return (w.tags || []).some(g => norm(g) === v);
     case 'setting': return (w.settings || []).some(g => norm(g) === v);
-    case 'author': return (w.authors || []).some(g => norm(g) === v);
+    case 'author': { const names = namesOf(value).map(norm); return (w.authors || []).some(g => names.includes(norm(g)) || norm(mainName(g)) === names[0]); }
     case 'saga': return norm(w.saga) === v;
     case 'format': return editionsOf(w).some(e => norm(e.format).includes(v));
     case 'language': return editionsOf(w).some(e => norm(e.language) === v);
@@ -1221,10 +1221,24 @@ function editCollection(c) {
   el('smart').addEventListener('change', show);
   fill(c?.value || '');
 }
+/* Desde la ficha: en qué listas está (las inteligentes se rellenan solas). */
+function addToLists(w) {
+  const lists = DB.all('collection').filter(c => !c.smart), copies = ownedCopies(w), mine = new Set(copies.map(c => c.id));
+  if (!lists.length) { toast('Todavía no tienes listas. Crea la primera y luego añade el libro.'); return editCollection(); }
+  const copy = copies.find(c => c.editionId === mainEdition(w)?.id) || copies[0];
+  const m = modal('Añadir a una lista', `<div class="taxo">${lists.map(c => `<label class="row listpick"><input type="checkbox" value="${esc(c.id)}"${chosenCopies(c).some(id => mine.has(id)) ? ' checked' : ''}> ${esc(c.name)}</label>`).join('')}</div><div class="actions"><button type="button" class="btn" data-close>Cancelar</button><button type="button" class="btn primary" data-save>Guardar</button></div>`);
+  $('[data-save]', m).onclick = () => {
+    for (const box of $$('input', m)) {
+      const c = DB.get(box.value), ids = chosenCopies(c), was = ids.some(id => mine.has(id));
+      if (box.checked !== was) DB.put({ ...c, copyIds: box.checked ? [...ids, copy.id] : ids.filter(id => !mine.has(id)) });
+    }
+    m.close(); App.refresh();
+  };
+}
 function pickBooks(col) {
   const items = allCopies().sort((a, b) => a.w.title.localeCompare(b.w.title, 'es')), chosen = new Set(chosenCopies(col));
   const m = modal(`Ejemplares de «${col.name}»`, `<input placeholder="Buscar…" aria-label="Buscar libro"><div id="picks" style="max-height:45vh;overflow:auto;margin:10px 0"></div><p class="tiny muted">Solo aparecen los libros que tienen algún ejemplar registrado.</p><div class="actions"><button class="btn primary" data-save>Guardar</button></div>`);
-  const draw = q => $('#picks', m).innerHTML = items.filter(x => norm(titlesOf(x.w) + ' ' + authorsText(x.w)).includes(norm(q))).map(x => `<label class="pickrow"><input type="checkbox" value="${esc(x.c.id)}"${chosen.has(x.c.id) ? ' checked' : ''}>${coverHTML(x.w.title, x.e.cover)}<span>${esc(x.w.title)}<small>${esc([editionLabel(x.e), x.c.location].filter(Boolean).join(' · '))}</small></span></label>`).join('') || '<p class="muted">No hay ejemplares.</p>';
+  const draw = q => $('#picks', m).innerHTML = items.filter(x => norm(titlesOf(x.w) + ' ' + authorFind(x.w)).includes(norm(q))).map(x => `<label class="pickrow"><input type="checkbox" value="${esc(x.c.id)}"${chosen.has(x.c.id) ? ' checked' : ''}>${coverHTML(x.w.title, x.e.cover)}<span>${esc(x.w.title)}<small>${esc([editionLabel(x.e), x.c.location].filter(Boolean).join(' · '))}</small></span></label>`).join('') || '<p class="muted">No hay ejemplares.</p>';
   $('input', m).oninput = e => draw(e.target.value);
   $('#picks', m).onchange = e => e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);
   $('[data-save]', m).onclick = () => { DB.put({ ...col, copyIds: [...chosen] }); m.close(); App.refresh(); };
@@ -1268,7 +1282,7 @@ function editGoal(g, base) {
   $('.actions', m).before(box);
   const q = $('input', box), grid = $('.covergrid', box);
   const draw = () => {
-    const works = DB.all('work').filter(w => norm(titlesOf(w) + ' ' + authorsText(w) + ' ' + (w.saga || '')).includes(norm(q.value))).sort((a, b) => chosen.has(b.id) - chosen.has(a.id) || a.title.localeCompare(b.title, 'es'));
+    const works = DB.all('work').filter(w => norm(titlesOf(w) + ' ' + authorFind(w) + ' ' + (w.saga || '')).includes(norm(q.value))).sort((a, b) => chosen.has(b.id) - chosen.has(a.id) || a.title.localeCompare(b.title, 'es'));
     grid.innerHTML = works.map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small></label>`).join('');
     $('.picked-n', box).textContent = `${chosen.size} elegidos`;
   };
@@ -1336,7 +1350,7 @@ function addToBooks(key, value, done) {
   const works = DB.all('work').filter(w => !(w[key] || []).some(x => norm(x) === norm(value))).sort((a, b) => a.title.localeCompare(b.title, 'es'));
   const m = modal(`Añadir «${value}»`, `<p class="small muted">Marca los libros a los que quieras ponérselo.${one ? ' Los que ya tienen otra ambientación la cambiarán por esta.' : ''}</p><input placeholder="Buscar título, autor o saga…" aria-label="Buscar libro"><div class="covergrid"></div><div class="actions"><button type="button" class="btn primary" data-save disabled>Añadir</button></div>`);
   const grid = $('.covergrid', m), save = $('[data-save]', m);
-  const draw = q => grid.innerHTML = works.filter(w => norm([titlesOf(w), authorsText(w), w.saga].join(' ')).includes(norm(q))).map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small>${one && w.settings?.length ? `<small class="has">Tiene: ${esc(w.settings.join(', '))}</small>` : ''}</label>`).join('') || '<p class="muted">No hay libros que mostrar.</p>';
+  const draw = q => grid.innerHTML = works.filter(w => norm([titlesOf(w), authorFind(w), w.saga].join(' ')).includes(norm(q))).map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small>${one && w.settings?.length ? `<small class="has">Tiene: ${esc(w.settings.join(', '))}</small>` : ''}</label>`).join('') || '<p class="muted">No hay libros que mostrar.</p>';
   $('input', m).oninput = e => draw(e.target.value);
   grid.onchange = e => {
     e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);
@@ -1378,17 +1392,78 @@ function replaceValue(key, old, next) {
   for (const w of DB.all('work')) {
     if ((w[key] || []).includes(old)) DB.put({ ...w, [key]: uniq(w[key].map(v => v === old ? next : v)) });
   }
+  if (key === 'authors') renameAuthor(old, next);
   if (!next) return;
   renameChallengeItem(key, old, key, next);
   // Colecciones y objetivos que usaban el nombre antiguo.
   for (const type of ['collection', 'goal']) for (const c of DB.all(type)) {
     if (c.field === TAXO[key][1] && !(type === 'collection' && key === 'tags') && norm(c.value) === norm(old)) DB.put({ ...c, value: next });
   }
-  if (key === 'authors') {
-    const from = DB.all('author').find(a => a.name === old), to = DB.all('author').find(a => a.name === next);
-    if (from?.bio) DB.put({ ...(to || { type: 'author', name: next }), bio: [to?.bio, from.bio].filter(Boolean).join('\n') });
-    if (from) DB.remove(from.id);
-  }
+}
+
+/* ---------- pseudónimos ---------- */
+const authorRecord = name => DB.all('author').find(a => norm(a.name) === norm(name));
+/* Deja en un solo registro los nombres de una persona y sus notas. Con un solo nombre, los separa. */
+function savePens(before, names) {
+  const keep = authorRecord(names[0]), group = new Set(names.map(norm)), joined = n => splitNames(n).length > 0 && splitNames(n).every(p => group.has(norm(p)));
+  const old = uniq([...[...before, ...names].map(authorRecord), ...DB.all('author').filter(a => joined(a.name))]);
+  // Un nombre está en un solo grupo.
+  for (const a of DB.all('author')) if (a.alias?.length && !group.has(norm(a.name))) { const alias = a.alias.filter(n => !group.has(norm(n))); if (alias.length !== a.alias.length) DB.put({ ...a, alias }); }
+  const bio = uniq(old.filter(a => group.has(norm(a.name)) || joined(a.name) || a.alias?.some(n => group.has(norm(n)))).map(a => (a.bio || '').trim())).join('\n');
+  DB.put({ ...keep, type: 'author', name: names[0], bio, alias: names.slice(1) });
+  for (const a of old) if (a.id !== keep?.id && (group.has(norm(a.name)) || joined(a.name))) DB.remove(a.id);
+  // Al separar, los que salen del grupo dejan de estar unidos a él.
+  for (const n of before) if (!group.has(norm(n))) { const a = authorRecord(n); if (a?.alias?.length) DB.put({ ...a, alias: [] }); }
+}
+function renameAuthor(old, next) {
+  const from = authorRecord(old), names = namesOf(old);
+  for (const a of DB.all('author')) if (a.alias?.some(n => norm(n) === norm(old))) DB.put({ ...a, alias: uniq(a.alias.map(n => norm(n) === norm(old) ? next : n)).filter(n => norm(n) !== norm(a.name)) });
+  if (!from) return;
+  const rest = (from.alias || []).filter(n => norm(n) !== norm(next));
+  if (!next) { if (rest.length) DB.put({ ...from, name: rest[0], alias: rest.slice(1) }); return; }
+  const to = authorRecord(next);
+  if (!to || to.id === from.id) return void DB.put({ ...from, name: next, alias: rest });
+  DB.put({ ...to, bio: uniq([to.bio, from.bio]).join('\n'), alias: uniq([...(to.alias || []), ...rest]).filter(n => norm(n) !== norm(next)) }); DB.remove(from.id);
+}
+/* Unir los nombres con los que firma una misma persona. */
+function editPens(name) {
+  const known = namesOf(name), before = known.length > 1 ? known : splitNames(name).length ? splitNames(name) : [name], linked = known.length > 1;
+  const m = modal('También escribe como…', `<p class="small muted">Añade todos los nombres con los que firma. En cada libro seguirá saliendo solo el suyo.</p><form><div class="form">${fieldHTML(['names', 'Sus nombres', 'picker', { full: true }], before.join(', '))}<label class="full">Nombre principal<select name="main"></select></label></div><p class="tiny muted">El principal es el que sale en las estadísticas y en «Mi autora del año».</p><div class="actions">${linked ? '<button type="button" class="btn" data-split style="margin-right:auto">Separar</button>' : ''}<button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div></form>`);
+  const box = $('[data-picker=names]', m), main = $('[name=main]', m);
+  initPicker(box, uniq(DB.all('work').flatMap(w => w.authors || [])).filter(n => !splitNames(n).length));
+  const fill = () => { const now = main.value || before[0], names = box.values(); main.innerHTML = names.map(n => `<option${n === now ? ' selected' : ''}>${esc(n)}</option>`).join(''); };
+  $('input[type=hidden]', box).addEventListener('change', fill); fill();
+  const done = (names, text) => { savePens(before, names); m.close(); location.hash = '#/autores/' + encodeURIComponent(names[0]); App.refresh(); toast(text); };
+  if (linked) $('[data-split]', m).onclick = () => done([before[0]], 'Nombres separados. Tus libros no han cambiado.');
+  $('form', m).onsubmit = e => {
+    e.preventDefault(); box.commit(); fill();
+    // Si uno de los nombres ya estaba unido a otros, vienen todos.
+    const picked = box.values(), names = uniq([main.value, ...picked, ...picked.filter(n => !before.some(b => norm(b) === norm(n))).flatMap(namesOf)]);
+    if (!names.length) return toast('Escribe al menos un nombre.');
+    if (names.length < 2 && !linked) return toast('Añade otro nombre para unirlos.');
+    done(names, names.length > 1 ? 'Nombres unidos' : 'Nombres separados. Tus libros no han cambiado.'); // Al cambiar de pantalla se cierran las ventanas: esta se abre después.
+    if (names.length > 1) setTimeout(() => signBooks(names), 150);
+  };
+}
+/* Libros que llevan puestos varios nombres de la misma persona: con cuál está firmado cada uno. */
+const doubleSigned = names => DB.all('work').filter(w => {
+  const mine = (w.authors || []).filter(a => norm(mainName(a)) === norm(names[0]));
+  return mine.length > 1 || mine.some(a => !names.some(n => norm(n) === norm(a)));
+}).sort((a, b) => a.title.localeCompare(b.title, 'es'));
+function signBooks(names) {
+  const works = doubleSigned(names); if (!works.length) return;
+  const opts = names.map(n => `<option>${esc(n)}</option>`).join('');
+  const m = modal('¿Con qué nombre está firmado?', `<p class="small muted">${works.length === 1 ? 'Este libro lleva' : 'Estos libros llevan'} puestos varios nombres. Elige el de la portada; los que dejes sin elegir se quedan como están.</p>${works.length > 1 ? `<label class="signall">Poner en todos<select data-every><option value="">Elige…</option>${opts}</select></label>` : ''}<div class="signlist">${works.map(w => `<label class="signrow">${workCover(w)}<span><b>${esc(w.title)}</b><select data-sign="${esc(w.id)}" aria-label="Firma de ${esc(w.title)}"><option value="">Dejar como está</option>${opts}</select></span></label>`).join('')}</div><div class="actions"><button type="button" class="btn" data-close>Ahora no</button><button type="button" class="btn primary" data-save>Guardar</button></div>`);
+  const every = $('[data-every]', m); if (every) every.onchange = () => { if (every.value) $$('[data-sign]', m).forEach(s => s.value = every.value); };
+  $('[data-save]', m).onclick = () => {
+    let n = 0;
+    for (const s of $$('[data-sign]', m)) {
+      if (!s.value) continue;
+      const w = DB.get(s.dataset.sign); if (!w) continue;
+      DB.put({ ...w, authors: uniq(w.authors.map(a => norm(mainName(a)) === norm(names[0]) ? s.value : a)) }); n++;
+    }
+    m.close(); App.refresh(); if (n) toast(n === 1 ? '1 libro cambiado' : n + ' libros cambiados');
+  };
 }
 
 /* ---------- deseos y compra desde la ficha ---------- */

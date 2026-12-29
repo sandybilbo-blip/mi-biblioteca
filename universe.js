@@ -81,14 +81,16 @@ function nameSize(text) {
   const w = textWidth(text, `italic 31px ${SERIF}`), size = Math.max(19, Math.min(31, 31 * 310 / Math.max(1, w)));
   return { size, width: Math.min(310, w * size / 31) };
 }
+/* Tamaño de las portadas: el general del mapa («cover») por el propio de cada saga o libro suelto («s»). */
+const COVER_STEP = 1.15, clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
 /* El título del mapa. «heading» guarda lo que se le haya cambiado: sitio (x, y), tamaño (s) y dos líneas (two). */
-function titleBox(u, room, figures) {
+function titleBox(u, room, figures, shrink = 1) {
   const { x, y, s = 96, two } = u.heading || {}, placed = x !== undefined, words = u.name.trim().split(/\s+/), wide = t => textWidth(t, `italic 96px ${SERIF}`) / 96;
   const cuts = two ? words.slice(1).map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')]) : [];
   const lines = cuts.sort((a, b) => Math.max(...a.map(wide)) - Math.max(...b.map(wide)))[0] || [u.name.trim()], unit = Math.max(.1, ...lines.map(wide));
-  const size = placed ? s : Math.min(s, room / unit), small = Math.max(13, size * .17), tall = lines.length * size * 1.05;
+  const size = placed ? s : Math.min(s * shrink, room / unit), small = Math.max(13, size * .17), tall = lines.length * size * 1.05;
   // Colocado a mano, lleva debajo sitio para las cifras de la imagen.
-  return { x, y, placed, asked: s, lines, size, small, figures, tall, splits: words.length > 1, two: lines.length > 1, w: Math.max(unit * size, placed ? textWidth(figures, `${small}px ${SANS}`) : 0) + 12, h: tall + (placed ? small * 1.6 : 0), cells: [] };
+  return { x, y, placed, asked: s, base: placed ? size : size / shrink, lines, size, small, figures, tall, splits: words.length > 1, two: lines.length > 1, w: Math.max(unit * size, placed ? textWidth(figures, `${small}px ${SANS}`) : 0) + 12, h: tall + (placed ? small * 1.6 : 0), cells: [] };
 }
 const hash = s => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 function sagaCells(key) {
@@ -101,15 +103,15 @@ function sagaCells(key) {
    Las posiciones x, y son de la antigua vista ancha: ya no se usan. */
 function uniGeo(u, skip) {
   const nodes = uniNodes(u).filter(x => !skip?.has(x.k)).map((x, i) => {
-    const node = { k: x.k, was: x.was, x: x.tx, y: x.ty, hue: Math.round(i * 137.5 + 215) % 360 };
+    const z = (u.cover || 1) * (x.s || 1), cw = CW * z, ch = CH * z, node = { z, cw, ch, k: x.k, was: x.was, x: x.tx, y: x.ty, hue: Math.round(i * 137.5 + 215) % 360 };
     if (x.k[0] !== 's') {
       const w = x.k[0] === 'w' && DB.get(x.k.slice(2));
-      return Object.assign(node, { loose: true, w: CW, h: CH, tilt: [-4, 3, -3, 4][hash(x.k) % 4], cells: [{ ref: x.k, work: w || null, gap: w ? '' : x.title || 'Sin título', read: w && wasRead(w), x: 0, y: 0 }] });
+      return Object.assign(node, { loose: true, w: cw, h: ch, tilt: [-4, 3, -3, 4][hash(x.k) % 4], cells: [{ ref: x.k, work: w || null, gap: w ? '' : x.title || 'Sin título', read: w && wasRead(w), x: 0, y: 0 }] });
     }
     const key = x.k.slice(2), cells = sagaCells(key), n = cells.length, cols = n <= 2 ? n : n <= 9 ? 3 : n <= 16 ? 4 : n <= 25 ? 5 : 7;
-    const info = sagaInfo(key), label = nameSize(info.name), grid = cols * (CW + CG) - CG, w = Math.max(grid, label.width) + 20;
-    cells.forEach((c, j) => { c.x = (w - grid) / 2 + j % cols * (CW + CG); c.y = HEAD + Math.floor(j / cols) * (CH + CG); });
-    return Object.assign(node, { name: info.name, size: label.size, nameW: Math.max(64, label.width), sub: `${info.read} de ${info.total}`, read: info.read, total: info.total, w, h: HEAD + Math.ceil(n / cols) * (CH + CG) - CG + 8, cells });
+    const info = sagaInfo(key), label = nameSize(info.name), grid = cols * (cw + CG) - CG, w = Math.max(grid, label.width) + 20;
+    cells.forEach((c, j) => { c.x = (w - grid) / 2 + j % cols * (cw + CG); c.y = HEAD + Math.floor(j / cols) * (ch + CG); });
+    return Object.assign(node, { name: info.name, size: label.size, nameW: Math.max(64, label.width), sub: `${info.read} de ${info.total}`, read: info.read, total: info.total, w, h: HEAD + Math.ceil(n / cols) * (ch + CG) - CG + 8, cells });
   });
   const keys = new Set(nodes.flatMap(n => [n.k, ...n.cells.map(c => c.ref)]));
   const links = allLinks().filter(l => keys.has(l.a) && keys.has(l.b) && nodeOf(nodes, l.a) !== nodeOf(nodes, l.b));
@@ -117,13 +119,15 @@ function uniGeo(u, skip) {
   const figures = [`${read} leídos de ${total}`, sagas && sagas + (sagas === 1 ? ' saga' : ' sagas')].filter(Boolean).join('  ·  ');
   let title = titleBox(u, 890, figures);
   const all = nodes.length && title.placed ? [...nodes, title] : nodes, fresh = nodes.some(n => n.x === undefined || n.y === undefined);
-  if (fresh) placeNodes(all, links);
+  // Con pocas piezas, el mapa también se hace más estrecho: si no, en el móvil quedaría una franja.
+  if (fresh) placeNodes(all, links, Math.min(862 * Math.max(1, u.cover || 1), Math.sqrt(all.reduce((a, n) => a + (n.w + 60) * (n.h + 60), 0)) * 1.1));
   // Todo empieza en la misma esquina; con el título arriba, se le deja sitio.
-  const minX = Math.min(...all.map(n => n.x)), minY = Math.min(...all.map(n => n.y)), wide = Math.max(...all.map(n => n.x + n.w)) - minX, W = Math.max(930, wide + 68);
-  if (!title.placed) { title = titleBox(u, W - 40, figures); title.x = (W - title.w) / 2; title.y = 8; }
+  const minX = Math.min(...all.map(n => n.x)), minY = Math.min(...all.map(n => n.y)), wide = Math.max(...all.map(n => n.x + n.w)) - minX, W = Math.max(title.placed ? 0 : 460, wide + 68);
+  // Sin ancho mínimo: con pocos libros el mapa es pequeño, y el título se ajusta a él.
+  if (!title.placed) { title = titleBox(u, W - 40, figures, Math.min(1, W / 930)); title.x = (W - title.w) / 2; title.y = 8; }
   const shiftX = (W - wide) / 2 - minX, shiftY = (title.placed ? 34 : title.h + 37) - minY;
   all.forEach(n => { n.x += shiftX; n.y += shiftY; });
-  return { nodes, links, W, H: Math.max(title.placed ? 760 : 900, ...all.map(n => n.y + n.h + 40)), fresh, title, read, total, figures };
+  return { nodes, links, W, H: Math.max(...all.map(n => n.y + n.h + 40)), fresh, title, read, total, figures };
 }
 const nodeOf = (nodes, ref) => nodes.find(n => n.k === ref) || nodes.find(n => n.cells.some(c => c.ref === ref));
 const crosses = (a, b, r, m = 0) => {
@@ -140,10 +144,10 @@ const crosses = (a, b, r, m = 0) => {
 const nameBox = n => ({ x: n.x + (n.w - n.nameW) / 2 - 6, y: n.y, w: n.nameW + 12, h: 51 });
 const coversBox = n => ({ x: n.x + 10, y: n.y + HEAD, w: n.w - 20, h: n.h - HEAD - 8 });
 /* Coloca lo que aún no tiene sitio: cerca de aquello con lo que se conecta y sin pisar nada. */
-function placeNodes(nodes, links) {
+function placeNodes(nodes, links, room = 862) {
   const center = n => [n.x + n.w / 2, n.y + n.h / 2], placed = nodes.filter(n => n.x !== undefined && n.y !== undefined);
   // Punto de donde sale una conexión: el rótulo de la saga o la portada del libro.
-  const spot = (n, ref) => { if (n.loose) return center(n); const c = ref !== n.k && n.cells.find(x => x.ref === ref); return c ? [n.x + c.x + CW / 2, n.y + c.y + CH / 2] : [n.x + n.w / 2, n.y + 25]; };
+  const spot = (n, ref) => { if (n.loose) return center(n); const c = ref !== n.k && n.cells.find(x => x.ref === ref); return c ? [n.x + c.x + n.cw / 2, n.y + c.y + n.ch / 2] : [n.x + n.w / 2, n.y + 25]; };
   // ¿La línea tendría que atravesar las portadas o el nombre de su propia saga?
   const awkward = (n, ref, a, b) => n.loose ? 0 : ref === n.k ? (crosses(a, b, coversBox(n)) ? 240 : 0) : crosses(a, b, nameBox(n)) ? 140 : 0;
   const near = new Map(nodes.map(n => [n, new Set()]));
@@ -159,7 +163,7 @@ function placeNodes(nodes, links) {
     let best = null;
     const tryAt = (x, y) => {
       const bw = Math.max(box[1], x + next.w) - Math.min(box[0], x), bh = Math.max(box[3], y + next.h) - Math.min(box[2], y);
-      if (bw > 862 && bw > widest) return;
+      if (bw > room && bw > widest) return;
       const c = [x + next.w / 2, y + next.h / 2], me = { ...next, x, y };
       let cost = bh * 1.2 + bw * .15;
       for (const [f, ref] of friends) { const d = spot(f, ref); cost += Math.hypot(d[0] - c[0], d[1] - c[1]) * 1.1; }
@@ -205,7 +209,7 @@ function anchor(geo, ref) {
   if (n.k === ref) return { ...nameBox(n), sides: 'LRT', node: n };
   const c = n.cells.find(x => x.ref === ref), row = n.cells.filter(x => x.y === c.y), col = n.cells.filter(x => x.x === c.x);
   const sides = (row.some(x => x.x < c.x) ? '' : 'L') + (row.some(x => x.x > c.x) ? '' : 'R') + (col.some(x => x.y < c.y) ? '' : 'T') + (col.some(x => x.y > c.y) ? '' : 'B');
-  return { x: n.x + c.x, y: n.y + c.y, w: CW, h: CH, sides: sides || 'LRTB', book: true, node: n };
+  return { x: n.x + c.x, y: n.y + c.y, w: n.cw, h: n.ch, sides: sides || 'LRTB', book: true, node: n };
 }
 function hook(A, B, s, gap) {
   const [vx, vy] = SIDE[s], cx = A.x + A.w / 2, cy = A.y + A.h / 2, dx = B.x + B.w / 2 - cx, dy = B.y + B.h / 2 - cy, k = A.book ? 0 : .2, lim = (v, m) => Math.max(-m, Math.min(m, v));
@@ -220,7 +224,7 @@ function uniLines(geo) {
     const walls = [{ ...t0, m: 2 }];
     for (const n of geo.nodes) {
       if (n !== A.node && n !== B.node) walls.push({ x: n.x, y: n.y, w: n.w, h: n.h, m: 4 });
-      else { if (!n.loose) walls.push({ ...nameBox(n), m: (n === A.node ? A : B).book ? 3 : 0 }); for (const c of n.cells) walls.push({ x: n.x + c.x, y: n.y + c.y, w: CW, h: CH, m: -3 }); }
+      else { if (!n.loose) walls.push({ ...nameBox(n), m: (n === A.node ? A : B).book ? 3 : 0 }); for (const c of n.cells) walls.push({ x: n.x + c.x, y: n.y + c.y, w: n.cw, h: n.ch, m: -3 }); }
     }
     for (const s of A.sides) for (const t of B.sides) {
       const p = hook(A, B, s, A.book ? 0 : 3), q = hook(B, A, t, 5), dx = q[0] - p[0], dy = q[1] - p[1], d = Math.hypot(dx, dy) || 1, m = Math.max(18, Math.min(150, d * .45));
@@ -278,17 +282,42 @@ const uniDecor = t => (t.leaves ? `<svg class="uleaf low" viewBox="0 -420 420 42
   + (t.stars ? `<svg class="ustars">${starsAt(170).map(([x, y, r, o]) => `<circle cx="${x * 100}%" cy="${y * 100}%" r="${r.toFixed(1)}" fill="#fff" opacity="${o.toFixed(2)}"/>`).join('')}</svg>` : '');
 
 /* ---------- pantallas ---------- */
-const uniState = { move: false, heading: false, views: {}, drag: null, points: new Map(), moved: false, geo: null, id: '' };
+const uniState = { move: false, pick: '', views: {}, drag: null, points: new Map(), moved: false, geo: null, id: '' };
 const cellHTML = c => {
   const pos = `left:${c.x}px;top:${c.y}px`, label = c.work ? c.work.title : c.gap;
   return c.work ? `<button type="button" class="ucell${c.read ? '' : ' no'}" data-ref="${esc(c.ref)}" style="${pos}" aria-label="${esc(label)}${c.read ? ', leído' : ''}" title="${esc(label)}">${workCover(c.work)}</button>`
     : `<button type="button" class="ucell gap" data-ref="${esc(c.ref)}" style="${pos}" aria-label="${esc(label)}, sin registrar"><b>?</b><span>${esc(label)}</span></button>`;
 };
-const nodeHTML = (n, t) => `<div class="unode${n.loose ? ' loose' : ''}" data-k="${esc(n.k)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px;${n.loose ? `--r:${n.tilt}deg` : `--halo:${haloOf(t, n.hue)}`}">${n.loose ? '' : `<button type="button" class="uname" data-ref="${esc(n.k)}" style="font-size:${n.size}px">${esc(n.name)}<small>${n.sub}</small></button>`}${n.cells.map(cellHTML).join('')}</div>`;
+const nodeHTML = (n, t) => `<div class="unode${n.loose ? ' loose' : ''}" data-k="${esc(n.k)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px;--cw:${n.cw}px;--ch:${n.ch}px;${n.loose ? `--r:${n.tilt}deg` : `--halo:${haloOf(t, n.hue)}`}">${n.loose ? '' : `<button type="button" class="uname" data-ref="${esc(n.k)}" style="font-size:${n.size}px">${esc(n.name)}<small>${n.sub}</small></button>`}${n.cells.map(cellHTML).join('')}</div>`;
 /* Miniatura del mapa para la lista de universos. */
 function uniThumb(u) {
-  const t = themeOf(u), geo = uniGeo(u), top = geo.title.placed ? 0 : geo.title.h;
-  return `<svg class="uthumb" viewBox="0 ${top} ${geo.W} ${geo.H - top}" preserveAspectRatio="xMidYMid meet" style="${uniVars(t)}" aria-hidden="true">${uniLines(geo).map(l => `<path d="${l.path}" fill="none" stroke="${t.line}" stroke-width="4"${l.t === 'u' ? ' stroke-dasharray="4 12"' : ''}/>`).join('')}${geo.nodes.map(n => n.cells.map(c => `<rect x="${n.x + c.x}" y="${n.y + c.y}" width="${CW}" height="${CH}" rx="6" fill="hsl(${n.hue} 34% ${c.gap ? 88 : 58}%)" opacity="${c.gap ? .5 : c.read || u.marks === false ? 1 : .45}"/>`).join('')).join('')}</svg>`;
+  const t = themeOf(u), geo = uniGeo(u), o = uniEdges(geo), pad = 26;
+  return `<svg class="uthumb" viewBox="${o.x0 - pad} ${o.y0 - pad} ${o.x1 - o.x0 + pad * 2} ${o.y1 - o.y0 + pad * 2}" preserveAspectRatio="xMidYMid meet" style="${uniVars(t)}" aria-hidden="true">${uniLines(geo).map(l => `<path d="${l.path}" fill="none" stroke="${t.line}" stroke-width="4"${l.t === 'u' ? ' stroke-dasharray="4 12"' : ''}/>`).join('')}${geo.nodes.map(n => n.cells.map(c => `<rect x="${n.x + c.x}" y="${n.y + c.y}" width="${n.cw}" height="${n.ch}" rx="6" fill="hsl(${n.hue} 34% ${c.gap ? 88 : 58}%)" opacity="${c.gap ? .5 : c.read || u.marks === false ? 1 : .45}"/>`).join('')).join('')}</svg>`;
+}
+/* Barra de «Mover»: el tamaño de todas las portadas o, si se toca algo, el de esa saga, ese libro o el título. */
+function sizeBar(u) {
+  const k = uniState.pick, item = k && k !== 'title' && uniNodes(u).find(x => x.k === k), b = (what, text, label = '') => `<button type="button" data-uh="${what}"${label ? ` aria-label="${label}"` : ''}>${text}</button>`;
+  if (k === 'title') return `<span>Título</span>${b('less', '−', 'Título más pequeño')}${b('more', '＋', 'Título más grande')}${u.name.trim().includes(' ') ? b('two', u.heading?.two ? 'En una línea' : 'En dos líneas') : ''}${u.heading ? b('reset', 'Volver arriba') : ''}`;
+  const changed = item ? item.s && item.s !== 1 : u.cover && u.cover !== 1;
+  return `<span class="utname">${item ? esc(refName(k)) : 'Portadas'}</span>${b('less', '−', 'Portadas más pequeñas')}${b('more', '＋', 'Portadas más grandes')}${changed ? b('reset', item ? 'Como las demás' : 'Normal') : ''}`;
+}
+/* Cambia el tamaño de las portadas y, si algo se pisa, lo separa sin perder la colocación. */
+function changeCovers(what) {
+  const u = DB.get(uniState.id), geo = uniState.geo, k = uniState.pick; if (!u || !geo) return;
+  const f = v => what === 'reset' ? 1 : Math.round(clampTo(v * (what === 'more' ? COVER_STEP : 1 / COVER_STEP), .5, 2.6) * 1000) / 1000;
+  const item = k && uniNodes(u).find(x => x.k === k), one = v => Math.abs(v - 1) < .02 ? 1 : v;
+  const next = item ? { ...u, items: u.items.map(x => x.k === item.was ? { ...x, s: one(f(x.s || 1)) } : x) } : { ...u, cover: one(f(u.cover || 1)) };
+  if (item ? next.items.every((x, i) => x.s === u.items[i].s) : next.cover === (u.cover || 1)) return toast('No se puede cambiar más.');
+  const mid = n => [n.x + n.w / 2, n.y + n.h / 2], now = uniGeo(next), old = [...geo.nodes, ...(geo.title.placed ? [geo.title] : [])];
+  const parts = old.map(o => { const n = o === geo.title ? o : now.nodes.find(x => x.k === o.k); return { o, w: n.w, h: n.h, c: mid(o) }; });
+  const pin = item ? mid(geo.nodes.find(n => n.k === k)) : [geo.W / 2, geo.H / 2], area = l => l.reduce((a, p) => a + p.w + p.h, 0), ratio = area(parts) / area(old);
+  // Lo que ya se pisaba antes estaba puesto así a propósito.
+  const hit = (a, b, wa, ha, wb, hb, ca, cb, m) => Math.abs(ca[0] - cb[0]) < (wa + wb) / 2 + m && Math.abs(ca[1] - cb[1]) < (ha + hb) / 2 + m;
+  const pairs = parts.flatMap((a, i) => parts.slice(i + 1).map(b => [a, b])).filter(([a, b]) => !hit(a, b, a.o.w, a.o.h, b.o.w, b.o.h, a.c, b.c, 0));
+  const at = (p, z) => [pin[0] + (p.c[0] - pin[0]) * z, pin[1] + (p.c[1] - pin[1]) * z], fits = z => pairs.every(([a, b]) => !hit(a, b, a.w, a.h, b.w, b.h, at(a, z), at(b, z), 14));
+  let z = !item && ratio < 1 ? ratio : 1; while (z < 4 && !fits(z)) z += .01;
+  for (const p of parts) { const c = at(p, z); p.o.x = c[0] - p.w / 2; p.o.y = c[1] - p.h / 2; }
+  const wasFit = viewNow()?.fit; DB.put(next); savePlaces(u.id, geo); if (wasFit) delete uniState.views[u.id]; App.refresh();
 }
 V.universos = id => {
   const u = id && DB.get(id);
@@ -296,7 +325,7 @@ V.universos = id => {
     const all = universes();
     return `${libHead('universos')}<div class="row section">${btn('uni-new', '＋ Nuevo universo', '', 'primary')}</div>${all.length ? `<div class="unicards">${all.map(x => { const nodes = uniNodes(x), s = nodes.filter(n => n.k[0] === 's').length, l = nodes.length - s; return `<a href="#/universos/${x.id}" class="unicard">${nodes.length ? uniThumb(x) : '<span class="uthumb"></span>'}<b>${esc(x.name)}</b><small>${[s && s + (s === 1 ? ' saga' : ' sagas'), l && l + (l === 1 ? ' libro suelto' : ' libros sueltos')].filter(Boolean).join(' · ') || 'Vacío'}</small></a>`; }).join('')}</div>` : empty('Crea tu primer universo', 'Une sagas conectadas, spinoffs y libros sueltos en un mapa.')}`;
   }
-  const nodes = uniNodes(u), t = themeOf(u), long = u.name.trim().includes(' ');
+  const nodes = uniNodes(u), t = themeOf(u);
   const head = `<a class="small" href="#/universos">← Universos</a>`;
   if (!nodes.length) return `${head}<div class="section"><h2>${esc(u.name)}</h2></div>${empty('Este universo está vacío', 'Añade sagas o libros para ver su mapa.', btn('uni-edit', '＋ Añadir sagas o libros', u.id, 'primary'))}`;
   const s = nodes.filter(n => n.k[0] === 's').length, l = nodes.length - s;
@@ -304,19 +333,20 @@ V.universos = id => {
   <div class="unibar"><button type="button" class="uswitch" role="switch" aria-checked="${u.marks !== false}" data-act="uni-marks" data-id="${u.id}"><i></i>Distinguir leídos</button><button type="button" class="btn small${uniState.move ? ' primary' : ''}" data-act="uni-move" aria-pressed="${uniState.move}">${uniState.move ? '✓ Listo' : '✥ Mover'}</button>${uniState.move ? btn('uni-tidy', 'Ordenar solo', u.id, 'small') : btn('uni-link', '＋ Vincular', u.id, 'small')}
   <span class="udots" role="group" aria-label="Ambiente">${Object.entries(UNI_THEMES).map(([k, x]) => `<button type="button" data-act="uni-theme" data-id="${u.id}|${k}" aria-pressed="${themeOf(u) === x}" aria-label="${x.name}" title="${x.name}" style="background:${uniBack(x)}"></button>`).join('')}</span>
   <span class="uends">${btn('uni-edit', '✎', u.id, 'small')}${shareBtn('universo', u.id)}</span></div></div>
-  <div class="unimap${u.marks === false ? '' : ' marks'}${t.stars ? ' night' : ''}${uniState.move ? ' moving' : ''}" data-uni="${u.id}" style="${uniVars(t)}">${uniDecor(t)}<div class="uworld"></div>${uniState.move ? `<div class="utbar" role="group" aria-label="Título"${uniState.heading ? '' : ' hidden'}><span>Título</span><button type="button" data-uh="less" aria-label="Título más pequeño">−</button><button type="button" data-uh="more" aria-label="Título más grande">＋</button>${long ? `<button type="button" data-uh="two">${u.heading?.two ? 'En una línea' : 'En dos líneas'}</button>` : ''}${u.heading ? '<button type="button" data-uh="reset">Volver arriba</button>' : ''}</div>` : ''}<div class="uzoom"><button type="button" data-uz="out" aria-label="Alejar">−</button><button type="button" data-uz="in" aria-label="Acercar">＋</button><button type="button" data-uz="fit">Ver todo</button></div></div>
-  <div class="ulegend"><span><svg width="38" height="10"><path d="M1 5h29" stroke="#8a6aa8" stroke-width="1.8"/><path d="M37 5l-9-4v8z" fill="#8a6aa8"/></svg>Spinoff</span><span><svg width="38" height="10"><path d="M4 5h30" stroke="#8a6aa8" stroke-width="1.8"/><circle cx="4" cy="5" r="3.5" fill="#8a6aa8"/><circle cx="34" cy="5" r="3.5" fill="#8a6aa8"/></svg>Libro puente</span><span><svg width="38" height="10"><path d="M3 5h33" stroke="#8a6aa8" stroke-width="3" stroke-linecap="round" stroke-dasharray=".1 7"/></svg>Mismo universo</span><span>${uniState.move ? 'Arrastra las sagas, los libros y el título; toca el título para cambiar su tamaño. Se guarda solo.' : 'Toca una línea para cambiarla; una saga o un libro, para ver sus conexiones.'}</span></div>`;
+  <div class="unimap${u.marks === false ? '' : ' marks'}${t.stars ? ' night' : ''}${uniState.move ? ' moving' : ''}" data-uni="${u.id}" style="${uniVars(t)}">${uniDecor(t)}<div class="uworld"></div>${uniState.move ? `<div class="utbar" role="group" aria-label="Tamaño">${sizeBar(u)}</div>` : ''}<div class="uzoom"><button type="button" data-uz="out" aria-label="Alejar">−</button><button type="button" data-uz="in" aria-label="Acercar">＋</button><button type="button" data-uz="fit">Ver todo</button></div></div>
+  <div class="ulegend"><span><svg width="38" height="10"><path d="M1 5h29" stroke="#8a6aa8" stroke-width="1.8"/><path d="M37 5l-9-4v8z" fill="#8a6aa8"/></svg>Spinoff</span><span><svg width="38" height="10"><path d="M4 5h30" stroke="#8a6aa8" stroke-width="1.8"/><circle cx="4" cy="5" r="3.5" fill="#8a6aa8"/><circle cx="34" cy="5" r="3.5" fill="#8a6aa8"/></svg>Libro puente</span><span><svg width="38" height="10"><path d="M3 5h33" stroke="#8a6aa8" stroke-width="3" stroke-linecap="round" stroke-dasharray=".1 7"/></svg>Mismo universo</span><span>${uniState.move ? 'Arrastra las sagas, los libros y el título. Con − y ＋ cambias el tamaño de las portadas; toca una saga, un libro o el título para cambiar solo el suyo. Se guarda solo.' : 'Toca una línea para cambiarla; una saga o un libro, para ver sus conexiones.'}</span></div>`;
 };
 /* Tras pintar la pantalla: coloca el mapa. */
 function mountUniverse() {
   const map = $('.unimap'); uniState.drag = null; uniState.points.clear();
-  if (!map) { uniState.geo = null; uniState.id = ''; if (!location.hash.startsWith('#/universos/')) { uniState.move = uniState.heading = false; } return; }
+  if (!map) { uniState.geo = null; uniState.id = ''; if (!location.hash.startsWith('#/universos/')) { uniState.move = false; uniState.pick = ''; } return; }
   const id = map.dataset.uni, u = DB.get(id), geo = uniGeo(u), t = themeOf(u), before = uniState.id === id && uniState.geo;
   if (geo.fresh) savePlaces(id, geo);
   Object.assign(uniState, { geo, id });
   const world = $('.uworld', map); world.style.width = geo.W + 'px'; world.style.height = geo.H + 'px';
   const h = geo.title;
   world.innerHTML = `<div class="utitle" style="left:${h.x}px;top:${h.y}px;width:${h.w}px;height:${h.h}px;font-size:${h.size}px">${h.lines.map(esc).join('<br>')}${h.placed ? `<small style="font-size:${h.small}px">${geo.figures}</small>` : ''}</div><svg class="uedges" width="${geo.W}" height="${geo.H}"><g>${linesSVG(geo)}</g></svg>${geo.nodes.map(n => nodeHTML(n, t)).join('')}`;
+  if (uniState.move) $$('.unode, .utitle', world).forEach(x => x.classList.toggle('on', uniState.pick === (x.dataset.k || 'title')));
   // En el ordenador, la zona del mapa toma la forma del mapa.
   map.style.width = innerWidth < 600 ? '' : Math.max(440, Math.round((map.clientHeight - 50) * geo.W / geo.H) + 24) + 'px';
   $('[data-unistats]').textContent += ` · ${geo.read} leídos de ${geo.total}`;
@@ -333,21 +363,21 @@ function moveView(v, fit = false) {
 const viewNow = () => uniState.views[uniState.id];
 function fitUniverse() {
   const map = $('.unimap'), g = uniState.geo; if (!map || !g) return;
-  const o = uniEdges(g), x0 = Math.min(0, o.x0 - 12), x1 = Math.max(g.W, o.x1 + 12), y0 = Math.min(0, o.y0 - 12), y1 = Math.max(g.H, o.y1 + 12);
-  const h = map.clientHeight - 50, z = Math.min(map.clientWidth / (x1 - x0), h / (y1 - y0), 1.4) * .985;
+  const o = uniEdges(g), t = g.title, x0 = Math.min(o.x0, t.x) - 22, x1 = Math.max(o.x1, t.x + t.w) + 22, y0 = Math.min(o.y0, t.y) - 14, y1 = Math.max(o.y1, t.y + t.h) + 22;
+  const h = map.clientHeight - 50, z = Math.min(map.clientWidth / (x1 - x0), h / (y1 - y0), 2.3) * .985;
   moveView({ z, x: (map.clientWidth - (x0 + x1) * z) / 2, y: Math.max(0, (h - (y1 - y0) * z) / 2) - y0 * z }, true);
 }
 function zoomUniverse(f, x, y) {
   const map = $('.unimap'), v = viewNow(); if (!map || !v) return;
   x ??= map.clientWidth / 2; y ??= map.clientHeight / 2;
-  const z = Math.min(2.6, Math.max(.12, v.z * f)); moveView({ z, x: x - (x - v.x) * z / v.z, y: y - (y - v.y) * z / v.z });
+  const z = Math.min(4, Math.max(.12, v.z * f)); moveView({ z, x: x - (x - v.x) * z / v.z, y: y - (y - v.y) * z / v.z });
 }
 /* Tamaño, líneas y sitio del título, sin moverlo de su centro. */
 function changeHeading(what) {
   const u = DB.get(uniState.id), geo = uniState.geo; if (!u || !geo) return;
   const t = geo.title, next = { ...u.heading };
   if (what === 'two') next.two = !next.two;
-  if (what === 'less' || what === 'more') next.s = Math.round(Math.max(24, Math.min(170, t.size * (what === 'more' ? 1.12 : 1 / 1.12))));
+  if (what === 'less' || what === 'more') next.s = Math.round(Math.max(24, Math.min(170, t.base * (what === 'more' ? 1.12 : 1 / 1.12))));
   const saved = { ...u, heading: what === 'reset' ? undefined : next };
   if (t.placed && what !== 'reset') { const b = titleBox(saved, 890, geo.figures); next.x = Math.round(t.x + (t.w - b.w) / 2); next.y = Math.round(t.y + (t.h - b.h) / 2); }
   DB.put(saved); App.refresh();
@@ -359,7 +389,10 @@ function changeHeading(what) {
     s.points.set(e.pointerId, [e.clientX, e.clientY]); if (s.points.size === 1) s.moved = false;
     const el = s.move && s.points.size === 1 && e.target.closest('.unode, .utitle'), title = el && el.matches('.utitle');
     s.drag = el ? { el, title, node: title ? s.geo.title : s.geo.nodes.find(n => n.k === el.dataset.k) } : null;
-    if (s.move && s.points.size === 1) { s.heading = !!title; $('.utbar', map)?.toggleAttribute('hidden', !title); el && title && el.classList.add('on'); if (!title) $('.utitle', map)?.classList.remove('on'); }
+    if (s.move && s.points.size === 1) {
+      s.pick = title ? 'title' : el ? el.dataset.k : ''; $('.utbar', map).innerHTML = sizeBar(DB.get(s.id));
+      $$('.unode, .utitle', map).forEach(x => x.classList.toggle('on', x === el));
+    }
   });
   document.addEventListener('pointermove', e => {
     const o = s.points.get(e.pointerId), v = o && viewNow(), map = v && $('.unimap'); if (!map) return;
@@ -390,7 +423,7 @@ function changeHeading(what) {
   }, { passive: false });
   document.addEventListener('click', e => {
     const z = e.target.closest?.('[data-uz]');
-    const h = e.target.closest?.('[data-uh]'); if (h) return changeHeading(h.dataset.uh);
+    const h = e.target.closest?.('[data-uh]'); if (h) return s.pick === 'title' ? changeHeading(h.dataset.uh) : changeCovers(h.dataset.uh);
     if (z) return z.dataset.uz === 'fit' ? fitUniverse() : zoomUniverse(z.dataset.uz === 'in' ? 1.25 : .8);
     if (!e.target.closest?.('.uworld') || s.moved || s.move) return;
     const line = e.target.closest('[data-link]'), ref = e.target.closest('[data-ref]');
@@ -483,8 +516,8 @@ function editUniverse(u) {
   const draw = () => {
     $('[data-in]', m).innerHTML = [...items.keys()].map(k => `<button type="button" class="tagx" data-off="${esc(k)}" aria-label="Quitar ${esc(nameOf(k))}">${esc(nameOf(k))} ×</button>`).join('') || '<span class="small muted">Nada todavía. Busca abajo.</span>';
     const text = norm(q.value), fits = s => !text || norm(s).includes(text);
-    const s = sagas.filter(k => !items.has(k) && fits(refName(k) + ' ' + authorsText(sagaBooks(k.slice(2))[0]))).slice(0, 40);
-    const b = DB.all('work').filter(w => !items.has('w:' + w.id) && !items.has(sagaRef(norm(w.saga))) && (text ? fits(titlesOf(w) + ' ' + authorsText(w)) : !w.saga)).sort((x, y) => x.title.localeCompare(y.title, 'es')).slice(0, text ? 40 : 15);
+    const s = sagas.filter(k => !items.has(k) && fits(refName(k) + ' ' + authorFind(sagaBooks(k.slice(2))[0]))).slice(0, 40);
+    const b = DB.all('work').filter(w => !items.has('w:' + w.id) && !items.has(sagaRef(norm(w.saga))) && (text ? fits(titlesOf(w) + ' ' + authorFind(w)) : !w.saga)).sort((x, y) => x.title.localeCompare(y.title, 'es')).slice(0, text ? 40 : 15);
     found.innerHTML = `${s.length ? `<div class="tiny muted">Sagas</div>${s.map(k => `<button type="button" data-on="${esc(k)}">＋ ${esc(refName(k))} <small>${sagaBooks(k.slice(2)).length} ${sagaBooks(k.slice(2)).length === 1 ? 'libro' : 'libros'}</small></button>`).join('')}` : ''}${b.length ? `<div class="tiny muted">Libros sueltos</div>${b.map(w => `<button type="button" data-on="w:${w.id}">＋ ${esc(w.title)} <small>${esc(authorsText(w))}</small></button>`).join('')}` : ''}` || '<p class="small muted">No hay más que añadir.</p>';
   };
   q.oninput = draw; q.onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
@@ -550,29 +583,29 @@ function drawUniverse(c, s, geo, t) {
   }
   if (!geo.nodes.length) return c.restore();
   // El mapa, encajado en lo que queda.
-  const lines = uniLines(geo), o = uniEdges(geo, lines), x0 = o.x0 - 14, x1 = o.x1 + 14, y0 = o.y0 - 8, y1 = o.y1 + 8, room = 1850 - top, z = Math.min(1040 / (x1 - x0), room / (y1 - y0), 1.7);
+  const lines = uniLines(geo), o = uniEdges(geo, lines), x0 = o.x0 - 14, x1 = o.x1 + 14, y0 = o.y0 - 8, y1 = o.y1 + 8, room = 1850 - top, z = Math.min(1040 / (x1 - x0), room / (y1 - y0), 3);
   c.translate((W - (x1 - x0) * z) / 2, top + (room - (y1 - y0) * z) / 2); c.scale(z, z); c.translate(-x0, -y0);
   for (const n of geo.nodes) if (!n.loose) blob(n.x + n.w / 2, n.y + n.h / 2, n.w / 2 + 50, n.h / 2 + 40, haloOf(t, n.hue), .3);
   if (inMap) {
     c.fillStyle = t.text; font(h.size); h.lines.forEach((x, i) => c.fillText(x, h.x + h.w / 2, h.y + (i + .5) * h.size * 1.05));
     if (s.opts.figures) { c.font = `${h.small}px ${SANS}`; c.fillStyle = t.soft; c.fillText(geo.figures, h.x + h.w / 2, h.y + h.tall + h.small * .8); }
   }
-  const box = (x, y, r) => { c.beginPath(); c.roundRect(x, y, CW, CH, r); };
   for (const n of geo.nodes) {
+    const { cw, ch, z: k } = n, box = (x, y, r) => { c.beginPath(); c.roundRect(x, y, cw, ch, r); };
     c.save(); c.translate(n.x, n.y);
-    if (n.loose) { c.translate(CW / 2, CH / 2); c.rotate(n.tilt * Math.PI / 180); c.translate(-CW / 2, -CH / 2); }
+    if (n.loose) { c.translate(cw / 2, ch / 2); c.rotate(n.tilt * Math.PI / 180); c.translate(-cw / 2, -ch / 2); }
     else {
       const secret = hiddenValue('sagas', n.name, s.off); c.fillStyle = t.text; font(n.size); c.fillText(secret ? 'Saga secreta' : n.name, n.w / 2, 19);
       if (s.opts.figures) { c.font = `12.5px ${SANS}`; c.fillStyle = t.soft; c.fillText(n.sub, n.w / 2, 44); }
     }
     for (const x of n.cells) {
       if (x.work) {
-        Art.cover(c, s.book(x.work), x.x, x.y, CW, CH, { r: 4 });
+        Art.cover(c, s.book(x.work), x.x, x.y, cw, ch, { r: 4 });
         if (s.opts.marks && !x.read) { c.save(); c.globalAlpha = .62; c.fillStyle = t.veil; box(x.x, x.y, 4); c.fill(); c.restore(); }
       } else {
         c.save(); c.globalAlpha = .6; c.fillStyle = t.veil; box(x.x, x.y, 4); c.fill(); c.globalAlpha = 1; c.setLineDash([5, 4]); c.lineWidth = 1.4; c.strokeStyle = t.line; c.stroke(); c.restore();
-        c.fillStyle = t.text; font(44); c.fillText('?', x.x + CW / 2, x.y + 44);
-        const lines = Art.wrap(c, x.gap, CW - 8, 10, {}, 2); lines.forEach((l, i) => Art.write(c, l, x.x + CW / 2, x.y + 80 + i * 12, 10, { color: t.text }));
+        c.fillStyle = t.text; font(44 * k); c.fillText('?', x.x + cw / 2, x.y + 44 * k);
+        const lines = Art.wrap(c, x.gap, cw - 8, 10 * k, {}, 2); lines.forEach((l, i) => Art.write(c, l, x.x + cw / 2, x.y + (80 + i * 12) * k, 10 * k, { color: t.text }));
         c.textAlign = 'center'; c.textBaseline = 'middle';
       }
     }
@@ -593,7 +626,7 @@ const UNI_ACTIONS = {
   'uni-edit': id => editUniverse(DB.get(id)),
   'uni-marks': id => { const u = DB.get(id); DB.put({ ...u, marks: u.marks === false }); App.refresh(); },
   'uni-theme': v => { const [id, theme] = v.split('|'); DB.put({ ...DB.get(id), theme }); App.refresh(); },
-  'uni-move': () => { uniState.move = !uniState.move; uniState.heading = false; App.refresh(); },
+  'uni-move': () => { uniState.move = !uniState.move; uniState.pick = ''; App.refresh(); },
   'uni-tidy': id => tidyUniverse(id),
   'uni-link': id => linkForm({ universe: id }),
   'link-new': (ref, el) => { el.closest('.back')?.close(); linkForm({ a: ref }); },

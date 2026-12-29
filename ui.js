@@ -36,10 +36,18 @@ function toast(msg, time = 3500) {
   const d = document.createElement('div'); d.className = 'toast'; d.role = 'status'; d.textContent = msg; document.body.append(d);
   setTimeout(() => d.remove(), time);
 }
+/* Sin barra de desplazamiento: un difuminado abajo avisa de que la ventana sigue. */
+function fadeEnd(box) {
+  const check = () => box.classList.toggle('more', box.scrollHeight - box.scrollTop - box.clientHeight > 14);
+  box.addEventListener('scroll', check, { passive: true });
+  const sizes = new ResizeObserver(check); sizes.observe(box);
+  new MutationObserver(check).observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open', 'style'] });
+  box.addEventListener('load', check, true); check();
+}
 function modal(title, html, { onClose } = {}) {
   const back = document.createElement('div'); back.className = 'back';
   back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="between"><h3>${esc(title)}</h3><button class="btn small round" data-close aria-label="Cerrar">${ICONS['✕'][0]}</button></div>${html}</div>`;
-  document.body.append(back);
+  document.body.append(back); fadeEnd(back.firstChild);
   const close = () => { back.remove(); onClose?.(); };
   back.addEventListener('click', e => { if (e.target.closest('[data-close]')) close(); });
   back.close = close;

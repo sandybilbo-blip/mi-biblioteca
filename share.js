@@ -4,8 +4,9 @@
 const HIDE_KEYS = [['authors', 'Autores'], ['sagas', 'Sagas'], ['genres', 'Géneros'], ['tags', 'Tropes'], ['works', 'Libros']];
 const hidePref = () => DB.get('pref-hide') || { id: 'pref-hide', type: 'pref' };
 function hiddenValue(kind, value, off) {
-  const v = norm(value);
-  return off?.has(kind + ':' + v) || (hidePref()[kind] || []).some(x => norm(x) === v);
+  // Ocultar un nombre oculta también sus otros nombres.
+  const all = kind === 'authors' ? uniq([value, ...namesOf(value)]).map(norm) : [norm(value)];
+  return all.some(v => off?.has(kind + ':' + v)) || (hidePref()[kind] || []).some(x => all.includes(norm(x)));
 }
 function hiddenWork(w, off) {
   if (!w) return false;
@@ -471,7 +472,7 @@ const Kinds = {
     const pages = pagesByDay().filter(p => p.date.startsWith(y)).reduce((a, p) => a + p.pages, 0);
     let best = 0, run = 0, prev = 0;
     for (const d of uniq(sessions.map(x => x.date)).sort()) { const t = Date.parse(d) / 864e5; run = t - prev === 1 ? run + 1 : 1; prev = t; best = Math.max(best, run); }
-    const tally = (key, off) => Object.entries(works.reduce((a, w) => { if (!(key !== 'emotions' && hiddenWork(w, off))) (w[key] || []).forEach(v => { if (key === 'emotions' || !hiddenValue(key, v, off)) a[v] = (a[v] || 0) + 1; }); return a; }, {})).sort((a, b) => b[1] - a[1]);
+    const tally = (key, off) => Object.entries(works.reduce((a, w) => { if (!(key !== 'emotions' && hiddenWork(w, off))) (key === 'authors' ? peopleOf(w) : w[key] || []).forEach(v => { if (key === 'emotions' || !hiddenValue(key, v, off)) a[v] = (a[v] || 0) + 1; }); return a; }, {})).sort((a, b) => b[1] - a[1]);
     return {
       title: 'Resumen de ' + y, works, year: true, yearId: y, champion, readingFor, empty: !done.length, ranked,
       values: ['genres', 'tags', 'authors'].flatMap(k => tally(k).slice(0, 4).map(([v]) => [k, v])),
@@ -519,7 +520,7 @@ const Kinds = {
           arrows(c, parts, x, top, cx, cy);
         };
         const tropes = tally('tags', s.off).slice(0, 3), author = tally('authors', s.off)[0], huella = tally('emotions', s.off)[0];
-        const books = author ? works.filter(w => (w.authors || []).includes(author[0]) && !hiddenWork(w, s.off)) : [];
+        const books = author ? works.filter(w => peopleOf(w).includes(author[0]) && !hiddenWork(w, s.off)) : [];
         Art.stack(c, [
           ...header('MI PERFIL LECTOR', 24), Art.gap(10),
           { h: 128, draw: top => { ring(14, top, 'GÉNEROS', genres); ring(139, top, 'TIPO', kinds); } },
