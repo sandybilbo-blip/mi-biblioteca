@@ -112,11 +112,35 @@ function parseNumbers(text) {
   }
   return [...out].sort((a, b) => a - b);
 }
+/* Sagas de un libro, la principal primero. Casi siempre una; las demás van en «otherSagas» [{ name, number }]. */
+const sagasOf = w => { const o = w?.real || w; return o ? [{ name: o.saga, number: o.sagaNumber }, ...(o.otherSagas || [])].filter(s => s.name) : []; };
+const sagaKeys = w => uniq(sagasOf(w).map(s => norm(s.name)));
+const allSagaKeys = () => uniq(DB.all('work').flatMap(sagaKeys));
+const allSagaNames = () => DB.all('work').flatMap(w => sagasOf(w).map(s => s.name));
+const sagaText = w => sagasOf(w).map(s => s.name).join(' ');
+/* El libro visto desde una de sus sagas, con el número que tiene en ella. Es una copia para mostrar: nunca se guarda.
+   Lo que contiene un recopilatorio se refiere solo a la saga principal. */
+function inSaga(w, key) {
+  if (norm(w.saga) === key) return w;
+  const s = sagasOf(w).find(x => norm(x.name) === key);
+  return s ? { ...w, saga: s.name, sagaNumber: s.number ?? '', omni: '', real: w } : w;
+}
+/* Libros de una saga, en orden. */
+function sagaBooks(key) {
+  let map = DB.cache.get('sagabooks');
+  if (!map) {
+    map = new Map();
+    for (const w of DB.all('work')) for (const k of sagaKeys(w)) { if (!map.has(k)) map.set(k, []); map.get(k).push(inSaga(w, k)); }
+    for (const l of map.values()) l.sort((a, b) => sagaOrder(a) - sagaOrder(b));
+    DB.cache.set('sagabooks', map);
+  }
+  return [...(map.get(key) || [])];
+}
 /* Volumen recopilatorio: qué números de la saga contiene («toda» o una lista; pueden ser extras). */
 function volumesOf(w) {
   if (!w?.omni || !w.saga) return [];
   if (/^\s*tod/i.test(w.omni)) {
-    const others = DB.all('work').filter(o => o.saga && !o.omni && norm(o.saga) === norm(w.saga)).map(o => num(o.sagaNumber)).filter(n => n > 0 && n % 1 === 0);
+    const others = sagaBooks(norm(w.saga)).filter(o => !o.omni).map(o => num(o.sagaNumber)).filter(n => n > 0 && n % 1 === 0);
     const last = Math.max(num(DB.get(sagaId(w.saga))?.total), ...others, 0);
     return Array.from({ length: last }, (_, i) => i + 1);
   }
@@ -151,7 +175,7 @@ function penNames() {
   }
   return map;
 }
-/* «Onley James/Nolah Harker» escrito como un solo autor. */
+/* «Un nombre/Otro nombre» escrito como un solo autor. */
 const splitNames = name => { const l = uniq(String(name).split(/\s*[\/|]\s*/)); return l.length > 1 ? l : []; };
 /* Todos los nombres de una persona, el principal primero. */
 function namesOf(name) {
@@ -171,8 +195,8 @@ function statusOf(w) {
   const s = r.length ? r[r.length - 1].status : 'Pendiente';
   return s === 'Pendiente' && (w.discarded || sagaDropped(w)) ? 'Descartado' : s;
 }
-/* Sin empezar y de una saga abandonada, o descartado a mano. */
-const sagaDropped = w => !!(w.saga && DB.get(sagaId(w.saga))?.dropped);
+/* Sin empezar y de una saga abandonada, o descartado a mano. Si es de varias, solo cuando todas lo están. */
+const sagaDropped = w => { const l = sagasOf(w); return l.length > 0 && l.every(s => DB.get(sagaId(s.name))?.dropped); };
 const ownedCopies = w => editionsOf(w).flatMap(copiesOf);
 const isWish = w => ownedCopies(w).some(c => c.state === 'Lista de deseos');
 /* Comprado en preventa y sin recibir (y sin otro ejemplar que ya se pueda leer). */
@@ -354,7 +378,7 @@ const ubicaciones = () => DB.all('location').sort((a, b) => a.path.localeCompare
 /* Crea obra + edición + (ejemplar) + (lectura) a partir de un registro plano */
 function createBook(d) {
   let w = d.workId && DB.get(d.workId);
-  if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], settings: d.settings || [], saga: d.saga || '', sagaNumber: d.sagaNumber ?? '', synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
+  if (!w) w = DB.put({ type: 'work', title: d.title, authors: d.authors || [], genres: d.genres || [], tags: d.tags || [], settings: d.settings || [], saga: d.saga || '', sagaNumber: d.sagaNumber ?? '', ...(d.otherSagas?.length ? { otherSagas: d.otherSagas } : {}), synopsis: d.synopsis || '', rating: num(d.rating), review: d.review || '', note: d.note || '', emotions: [], olKey: d.olKey || '' });
   const e = DB.put({ type: 'edition', workId: w.id, title: d.editionTitle || '', language: d.language || '', publisher: d.publisher || '', year: (d.published || '').slice(0, 4) || d.year || '', published: d.published || '', pages: d.pages || '', minutes: d.minutes || '', isbn: d.isbn || '', format: d.format || FORMATS[0], binding: d.binding || '', cover: d.cover || '' });
   if (d.own) DB.put({ type: 'copy', editionId: e.id, workId: w.id, state: d.own, photos: [], tags: d.copyTags || [], bought: d.bought || '', preordered: d.preordered || '', price: d.price || '', shop: d.shop || '', platform: d.platform || '', ...d.extra });
   return { work: w, edition: e };

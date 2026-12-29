@@ -43,6 +43,11 @@ const App = {
     const section = { deseos: 'perfil', citas: 'perfil', vida: 'perfil', libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', universos: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
     $('#rateBtn').hidden = section !== 'biblioteca' || page === 'libro';
+    // «Organizar», en la cabecera: solo donde hay secciones que mover.
+    const screen = organizing ? '' : page === 'inicio' && DB.all('work').length ? 'home' : page === 'perfil' && !a ? 'profile' : '';
+    $('#orgBtn').hidden = !screen; $('#orgBtn').dataset.id = screen;
+    // En el mapa de un universo, los botones flotantes estorbarían.
+    $('#fabs').hidden = page === 'universos' && !!a;
     Trail.apply(); fitRecent(); fitQuote(); mountUniverse(); scrollTo(0, y); Timer.draw(); bindHidePanel(); showToday();
   }
 };

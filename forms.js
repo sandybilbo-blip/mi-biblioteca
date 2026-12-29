@@ -146,6 +146,32 @@ function migratePlatform() {
     DB.put({ ...e, binding: '' });
   }
 }
+/* Un libro puede ser de más de una saga (casos raros): hasta dos además de la principal, detrás de un enlace. */
+const MORE_SAGAS = [2, 3];
+const moreSagaFields = () => MORE_SAGAS.flatMap(i => [['saga' + i, 'También es de la saga', 'picker', { single: true, suggest: allSagaNames() }], ['sagaNumber' + i, 'Nº en esa saga', 'number']]);
+const moreSagaValues = w => Object.fromEntries(MORE_SAGAS.flatMap((i, n) => [['saga' + i, w?.otherSagas?.[n]?.name || ''], ['sagaNumber' + i, w?.otherSagas?.[n]?.number ?? '']]));
+function linkMoreSagas(m, allowed = () => true) {
+  const wrap = n => m.querySelector(`[name="${n}"]`).closest('label, .field'), value = n => m.querySelector(`[name="${n}"]`).value;
+  const more = document.createElement('div'); more.className = 'full moresagas'; more.innerHTML = '<button type="button" class="linkbtn">＋ También pertenece a otra saga</button>';
+  wrap('sagaNumber' + MORE_SAGAS.at(-1)).after(more);
+  let shown = MORE_SAGAS.filter(i => value('saga' + i)).length;
+  const draw = () => {
+    const on = allowed() && !!value('saga');
+    // Si se quita la principal, las que ya tengan nombre siguen a la vista.
+    MORE_SAGAS.forEach((i, n) => { const hide = !allowed() || n >= shown || (!on && !value('saga' + i)); wrap('saga' + i).hidden = wrap('sagaNumber' + i).hidden = hide; });
+    more.hidden = !on || shown >= MORE_SAGAS.length;
+  };
+  more.firstChild.onclick = () => { shown++; draw(); wrap('saga' + MORE_SAGAS[shown - 1]).querySelector('.pick-q').focus(); };
+  m.querySelector('[name=saga]').addEventListener('change', draw); draw();
+  return draw;
+}
+/* Pasa lo escrito en el formulario a { saga, sagaNumber, otherSagas }. Devuelve null si una saga está repetida. */
+function takeSagas(v) {
+  const l = [{ name: v.saga, number: v.sagaNumber }, ...MORE_SAGAS.map(i => ({ name: v['saga' + i], number: v['sagaNumber' + i] }))].map(s => ({ name: (s.name || '').trim(), number: s.number ?? '' })).filter(s => s.name);
+  for (const i of MORE_SAGAS) { delete v['saga' + i]; delete v['sagaNumber' + i]; }
+  if (uniq(l.map(s => norm(s.name))).length < l.length) return toast('Has puesto la misma saga dos veces.'), null;
+  return { saga: l[0]?.name || '', sagaNumber: l[0] ? l[0].number : v.sagaNumber ?? '', otherSagas: l.slice(1) };
+}
 const workFields = () => [
   ['title', 'Título', 'text', { required: true, full: true }],
   ['authors', 'Autor/a', 'picker', { full: true, suggest: allOf('work', 'authors') }],
@@ -153,7 +179,8 @@ const workFields = () => [
   ['genres', 'Géneros y subgéneros', 'picker', { suggest: allOf('work', 'genres') }],
   ['tags', 'Tropes', 'picker', { suggest: allOf('work', 'tags') }],
   ['settings', 'Ambientación', 'picker', { one: true, suggest: allOf('work', 'settings') }],
-  ['saga', 'Saga o serie', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Nº en la saga', 'number'],
+  ['saga', 'Saga o serie', 'picker', { single: true, suggest: allSagaNames() }], ['sagaNumber', 'Nº en la saga', 'number'],
+  ...moreSagaFields(),
   ['isOmni', 'Es un volumen recopilatorio', 'checkbox'], ['omni', '¿Qué contiene?', 'text', { full: true }],
   ['characters', 'Personajes favoritos', 'textarea'], ['synopsis', 'Sinopsis', 'textarea']
 ];
@@ -252,8 +279,8 @@ function addBook(preset = {}) {
     ['start', 'Empecé a leerlo (si lo sabes)', 'date'], ['sameDay', 'Terminado el mismo día', 'checkbox'], ['finish', 'Lo terminé (si lo sabes)', 'date'],
     ['rating', 'Mi valoración', 'rate'],
     ['isSaga', '¿Es parte de una saga?', 'checkbox'],
-    ['saga', 'Nombre de la saga', 'picker', { single: true, suggest: allOf('work', 'saga') }], ['sagaNumber', 'Número en la saga', 'number'],
-    ['sagaTotal', 'Libros en la saga (opcional)', 'number'],
+    ['saga', 'Nombre de la saga', 'picker', { single: true, suggest: allSagaNames() }], ['sagaNumber', 'Número en la saga', 'number'],
+    ['sagaTotal', 'Libros en la saga (opcional)', 'number'], ...moreSagaFields(),
     ...workFields().filter(f => ['isOmni', 'omni'].includes(f[0])),
     workFields().find(f => f[0] === 'genres'),
     workFields().find(f => f[0] === 'tags'),
@@ -270,6 +297,7 @@ function addBook(preset = {}) {
     else if (!DB.get(v.existing)) { toast('Elige de qué libro es otra edición, o desmarca la casilla.'); return false; }
     if (!askCollab(m)) return false;
     if (!omniOk({ ...v, isOmni: v.isOmni && v.isSaga })) return false;
+    const sagas = v.isSaga ? takeSagas(v) : { saga: '', sagaNumber: '', otherSagas: [] }; if (!sagas) return false;
     const existing = v.existing && DB.get(v.existing);
     if (!existing) {
       const same = DB.all('work').find(w => norm(w.title) === norm(v.title) && norm(mainName(w.authors?.[0] || '')) === norm(mainName(list(v.authors)[0] || '')));
@@ -279,14 +307,14 @@ function addBook(preset = {}) {
         if (other) v.existing = same.id;
       }
     }
-    const { work, edition } = createBook({ ...v, ...copyData(v, v.own, isDigital(v)), own: v.own, workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, saga: v.isSaga ? v.saga : '', sagaNumber: v.isSaga ? v.sagaNumber : '', synopsis: found.synopsis, olKey: found.olKey });
+    const { work, edition } = createBook({ ...v, ...copyData(v, v.own, isDigital(v)), own: v.own, workId: v.existing, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings), copyTags: list(v.copyTags), rating: v.status === 'Leído' ? v.rating : 0, ...sagas, synopsis: found.synopsis, olKey: found.olKey });
     if (!existing && v.isSaga && v.isOmni) DB.put({ ...work, omni: v.omni.trim(), sagaNumber: String(work.sagaNumber ?? '') !== '' ? work.sagaNumber : String(volumesOf({ ...work, omni: v.omni })[0] ?? '') });
     // Otra edición sin portada propia: usa la que ya tenía el libro.
     const top = v.existing && !edition.cover && mainEdition(work);
     if (top && top.id !== edition.id && coverOf(top)) DB.put({ ...edition, coverFrom: top.cover ? top.id : top.coverFrom });
     let reading; if (v.status !== 'Pendiente') reading = DB.put({ type: 'reading', workId: work.id, editionId: edition.id, snapshot: snapshot(edition), status: v.status, start: v.start || (v.status === 'Leyendo' ? today() : ''), finish: v.status === 'Leído' ? v.finish : '', unit: unitFor(edition), current: 0, rating: v.status === 'Leído' ? v.rating : 0, review: '' });
     if (reading) sameDaySession(reading.id);
-    if (v.isSaga && v.sagaTotal) setSagaTotal(work.saga || v.saga, v.sagaTotal);
+    if (v.isSaga && v.sagaTotal && (work.saga || v.saga)) setSagaTotal(work.saga || v.saga, v.sagaTotal);
     stop?.(); toast('Libro guardado');
     location.hash = `#/libro/${work.id}`;
     if (v.status === 'Leído') {
@@ -299,10 +327,11 @@ function addBook(preset = {}) {
   // Cada campo aparece solo cuando tiene sentido.
   const el = n => m.querySelector(`[name="${n}"]`), wrap = n => el(n).closest('label, .field');
   const rateBox = m.querySelector('[data-rate=rating]').parentElement;
+  const moreSagas = linkMoreSagas(m, () => el('isSaga').checked);
   const toggle = () => {
     const st = el('status').value;
     wrap('start').hidden = st === 'Pendiente'; wrap('finish').hidden = rateBox.hidden = st !== 'Leído';
-    wrap('saga').hidden = wrap('sagaNumber').hidden = wrap('sagaTotal').hidden = !el('isSaga').checked;
+    wrap('saga').hidden = wrap('sagaNumber').hidden = wrap('sagaTotal').hidden = !el('isSaga').checked; moreSagas();
     wrap('isOmni').hidden = !el('isSaga').checked; wrap('omni').hidden = !el('isSaga').checked || !el('isOmni').checked;
     const digital = isDigital({ format: el('format').value });
     applyRules(m, digital);
@@ -398,9 +427,11 @@ function editWork(w) {
   const e = mainEdition(w), fields = workFields();
   fields.splice(fields.findIndex(x => x[0] === 'sagaNumber') + 1, 0, ['sagaTotal', 'Libros en la saga (opcional)', 'number']);
   if (e) fields.splice(3, 0, ['published', 'Fecha de publicación (edición de portada)', 'date']);
-  const form = formModal('Editar ficha', fields, { ...w, sagaTotal: sagaTotal(w.saga) || '', isOmni: !!w.omni, published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', '), settings: (w.settings || []).join(', ') }, v => {
+  const form = formModal('Editar ficha', fields, { ...w, ...moreSagaValues(w), sagaTotal: sagaTotal(w.saga) || '', isOmni: !!w.omni, published: e?.published, authors: (w.authors || []).join(', '), genres: (w.genres || []).join(', '), tags: (w.tags || []).join(', '), settings: (w.settings || []).join(', ') }, v => {
     const { published: date, sagaTotal: total, isOmni, ...rest } = v;
     if (!omniOk(v)) return false;
+    const sagas = takeSagas(rest); if (!sagas) return false;
+    Object.assign(rest, sagas); if (!sagas.otherSagas.length && !w.otherSagas) delete rest.otherSagas;
     rest.omni = isOmni ? v.omni.trim() : '';
     if (isOmni && String(rest.sagaNumber ?? '') === '') rest.sagaNumber = String(volumesOf(rest)[0] ?? '');
     setSagaTotal(v.saga, total);
@@ -412,7 +443,7 @@ function editWork(w) {
     DB.put({ ...w, ...rest, authors: list(v.authors), genres: list(v.genres), tags: list(v.tags), settings: list(v.settings) });
     if (e && date !== (e.published || '')) DB.put({ ...e, published: date, year: date ? date.slice(0, 4) : e.year });
   });
-  linkSagaTotal(form);
+  linkSagaTotal(form); linkMoreSagas(form);
   tomesPicker(form, w.id); linkOmni(form);
 }
 function linkOmni(form) {
@@ -736,11 +767,10 @@ function askSagaEnd(readingId) {
   if (DB.get(readingId)?.status !== 'Leído') return;
   const wait = () => {
     if ($('.back')) return setTimeout(wait, 400);
-    const w = DB.get(DB.get(readingId)?.workId); if (!w?.saga) return;
-    const key = norm(w.saga), info = sagaInfo(key), saved = sagaRecord(info.name);
-    if (info.state !== 'uptodate' || info.read < info.total || saved.asked === info.total) return;
+    const w = DB.get(DB.get(readingId)?.workId);
+    const info = sagaKeys(w).map(sagaInfo).find(x => x.state === 'uptodate' && x.read >= x.total && sagaRecord(x.name).asked !== x.total); if (!info) return;
     const m = modal('¿La saga termina aquí?', `<p>Has leído todo lo que tienes de <b>${esc(info.name)}</b>.</p><div class="actions"><button type="button" class="btn" data-no>Aún no / No lo sé</button><button type="button" class="btn primary" data-yes>Sí, está terminada</button></div>`);
-    const answer = yes => { DB.put({ ...sagaRecord(info.name), asked: info.total, ...(yes ? { closed: info.total } : {}) }); m.close(); App.refresh(); };
+    const answer = yes => { DB.put({ ...sagaRecord(info.name), asked: info.total, ...(yes ? { closed: info.total } : {}) }); m.close(); App.refresh(); if (sagaKeys(w).length > 1) setTimeout(wait, 400); };
     $('[data-no]', m).onclick = () => answer(false);
     $('[data-yes]', m).onclick = () => answer(true);
   };
@@ -1068,7 +1098,11 @@ function showSaga(key) {
 }
 function renameSaga(old, name, total) {
   const key = norm(old), next = norm(name);
-  for (const w of sagaBooks(key)) if (w.saga !== name) DB.put({ ...w, saga: name });
+  for (const w of DB.all('work').filter(x => sagaKeys(x).includes(key))) {
+    // Al unir dos sagas, un libro que estaba en ambas se queda una sola vez.
+    const l = sagasOf(w).map(s => norm(s.name) === key ? { ...s, name } : s).filter((s, i, all) => all.findIndex(x => norm(x.name) === norm(s.name)) === i);
+    DB.put({ ...w, saga: l[0].name, sagaNumber: l[0].number ?? '', ...(w.otherSagas ? { otherSagas: l.slice(1) } : {}) });
+  }
   const kept = DB.get(sagaId(old));
   if (next !== key && kept) { DB.remove(sagaId(old)); DB.put({ ...sagaRecord(name), name, closed: kept.closed, dropped: kept.dropped, asked: kept.asked }); }
   setSagaTotal(name, total);
@@ -1077,7 +1111,6 @@ function renameSaga(old, name, total) {
     if (c.field === 'saga' && norm(c.value) === key && c.value !== name) DB.put({ ...c, value: name });
   }
 }
-const sagaBooks = key => DB.all('work').filter(w => w.saga && norm(w.saga) === key).sort((a, b) => sagaOrder(a) - sagaOrder(b));
 function pickNext() {
   const all = DB.all('work').sort((a, b) => a.title.localeCompare(b.title, 'es'));
   const chosen = new Set(nextIds()), picked = { ...DB.get('pref-next')?.picked };
@@ -1152,7 +1185,7 @@ function ruleValues(field) {
     case 'tag': return sorted(allOf('copy', 'tags'));
     case 'setting': return sorted(allOf('work', 'settings'));
     case 'author': return sorted(allOf('work', 'authors'));
-    case 'saga': return sorted(allOf('work', 'saga'));
+    case 'saga': return sorted(allSagaNames());
     case 'format': return FORMATS.map(x => [x, x]);
     case 'language': return sorted(allOf('edition', 'language'));
     case 'rating': return [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1].map(n => [String(n), n === 5 ? '5 ★' : `${String(n).replace('.', ',')} ★ o más`]);
@@ -1168,7 +1201,7 @@ function matches(w, field, value) {
     case 'tag': return (w.tags || []).some(g => norm(g) === v);
     case 'setting': return (w.settings || []).some(g => norm(g) === v);
     case 'author': { const names = namesOf(value).map(norm); return (w.authors || []).some(g => names.includes(norm(g)) || norm(mainName(g)) === names[0]); }
-    case 'saga': return norm(w.saga) === v;
+    case 'saga': return sagaKeys(w).includes(v);
     case 'format': return editionsOf(w).some(e => norm(e.format).includes(v));
     case 'language': return editionsOf(w).some(e => norm(e.language) === v);
     case 'rating': return num(w.rating) >= num(value);
@@ -1264,7 +1297,7 @@ function editGoal(g, base) {
     ['start', 'Empieza', 'date', { required: true }], ['end', 'Termina', 'date', { required: true }],
     ['metric', 'Contar', 'select', { options: [['books', 'Libros leídos'], ['pages', 'Páginas leídas']] }], ['target', 'Meta', 'number'],
     ['field', 'Solo libros de… (opcional)', 'select', { options: [['', 'Todos'], ['genre', 'Un género'], ['author', 'Un autor/a'], ['saga', 'Una saga'], ['tag', 'Un trope'], ['setting', 'Una ambientación']] }],
-    ['value', 'Cuál', 'text', { suggest: [...allOf('work', 'genres'), ...allOf('work', 'tags'), ...allOf('work', 'settings'), ...allOf('work', 'authors'), ...allOf('work', 'saga')] }],
+    ['value', 'Cuál', 'text', { suggest: [...allOf('work', 'genres'), ...allOf('work', 'tags'), ...allOf('work', 'settings'), ...allOf('work', 'authors'), ...allSagaNames()] }],
     ...CHALLENGE_KINDS.map(([k, t]) => ['g_' + k, k === 'settings' ? 'Ambientaciones' : t + 's', 'picker', { suggest: allOf('work', k) }]),
     ['per', 'Libros por cada casilla', 'number']
   ];
@@ -1282,7 +1315,7 @@ function editGoal(g, base) {
   $('.actions', m).before(box);
   const q = $('input', box), grid = $('.covergrid', box);
   const draw = () => {
-    const works = DB.all('work').filter(w => norm(titlesOf(w) + ' ' + authorFind(w) + ' ' + (w.saga || '')).includes(norm(q.value))).sort((a, b) => chosen.has(b.id) - chosen.has(a.id) || a.title.localeCompare(b.title, 'es'));
+    const works = DB.all('work').filter(w => norm(titlesOf(w) + ' ' + authorFind(w) + ' ' + sagaText(w)).includes(norm(q.value))).sort((a, b) => chosen.has(b.id) - chosen.has(a.id) || a.title.localeCompare(b.title, 'es'));
     grid.innerHTML = works.map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small></label>`).join('');
     $('.picked-n', box).textContent = `${chosen.size} elegidos`;
   };
@@ -1350,7 +1383,7 @@ function addToBooks(key, value, done) {
   const works = DB.all('work').filter(w => !(w[key] || []).some(x => norm(x) === norm(value))).sort((a, b) => a.title.localeCompare(b.title, 'es'));
   const m = modal(`Añadir «${value}»`, `<p class="small muted">Marca los libros a los que quieras ponérselo.${one ? ' Los que ya tienen otra ambientación la cambiarán por esta.' : ''}</p><input placeholder="Buscar título, autor o saga…" aria-label="Buscar libro"><div class="covergrid"></div><div class="actions"><button type="button" class="btn primary" data-save disabled>Añadir</button></div>`);
   const grid = $('.covergrid', m), save = $('[data-save]', m);
-  const draw = q => grid.innerHTML = works.filter(w => norm([titlesOf(w), authorFind(w), w.saga].join(' ')).includes(norm(q))).map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small>${one && w.settings?.length ? `<small class="has">Tiene: ${esc(w.settings.join(', '))}</small>` : ''}</label>`).join('') || '<p class="muted">No hay libros que mostrar.</p>';
+  const draw = q => grid.innerHTML = works.filter(w => norm([titlesOf(w), authorFind(w), sagaText(w)].join(' ')).includes(norm(q))).map(w => `<label class="coverpick" title="${esc(w.title)}"><input type="checkbox" value="${esc(w.id)}" aria-label="${esc(w.title)}"${chosen.has(w.id) ? ' checked' : ''}>${workCover(w)}<small>${esc(w.title)}</small>${one && w.settings?.length ? `<small class="has">Tiene: ${esc(w.settings.join(', '))}</small>` : ''}</label>`).join('') || '<p class="muted">No hay libros que mostrar.</p>';
   $('input', m).oninput = e => draw(e.target.value);
   grid.onchange = e => {
     e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);

@@ -31,6 +31,8 @@ function realRef(ref) {
   return '';
 }
 const sagaKeyOf = ref => { const { kind, id } = splitRef(ref); return kind === 's' || kind === 'g' ? id : kind === 'w' ? norm(DB.get(id)?.saga) : ''; };
+/* Todas las sagas de un extremo: un libro puede ser de varias. */
+const refKeys = ref => ref?.[0] === 'w' ? sagaKeys(DB.get(ref.slice(2))) : [sagaKeyOf(ref || 'x:')].filter(Boolean);
 function refName(ref, withSaga = false) {
   const { kind, id, n } = splitRef(ref);
   if (kind === 's') return sagaBooks(id)[0]?.saga || id;
@@ -43,11 +45,11 @@ const allLinks = () => DB.all('link').map(l => ({ ...l, a: realRef(l.a), b: real
 /* Las de un libro; o las de una saga y las de sus libros. */
 function linksOf(ref) {
   const key = ref[0] === 's' ? ref.slice(2) : null;
-  const mine = x => x === ref || (key !== null && sagaKeyOf(x) === key);
+  const mine = x => x === ref || (key !== null && refKeys(x).includes(key));
   return allLinks().filter(l => mine(l.a) || mine(l.b)).map(l => { const me = mine(l.a) ? l.a : l.b; return { link: l, me, other: me === l.a ? l.b : l.a }; });
 }
 const linkRows = ref => linksOf(ref).map(({ link, me, other }) => `<div class="conrow"><span class="conwho">${me !== ref ? `<small>${esc(refName(me))} →</small>` : ''}<b>${esc(refName(other))}</b>${sagaKeyOf(other) && other[0] !== 's' ? `<small>${esc(refName(sagaRef(sagaKeyOf(other))))}</small>` : ''}</span><span class="contype">${LINK_TYPES[link.t]}</span><button type="button" class="btn small round" data-act="link-edit" data-id="${link.id}|${esc(ref)}" aria-label="Editar conexión con ${esc(refName(other))}" title="Editar conexión">${ICONS['✎'][0]}</button></div>`).join('');
-const universesWith = ref => universes().filter(u => uniNodes(u).some(x => x.k === ref || (ref[0] === 'w' && x.k === sagaRef(sagaKeyOf(ref)))));
+const universesWith = ref => universes().filter(u => uniNodes(u).some(x => x.k === ref || (ref[0] === 'w' && refKeys(ref).some(k => x.k === sagaRef(k)))));
 /* Bloque de la ficha del libro: solo si hay algo que contar. */
 function connBlock(ref) {
   const rows = linkRows(ref), inside = universesWith(ref);
@@ -69,7 +71,7 @@ function renameSagaRefs(old, next) {
 /* Lo que hay en un universo, sin repetir un libro que ya sale en su saga. */
 function uniNodes(u) {
   const list = (u.items || []).map(x => ({ ...x, was: x.k, k: realRef(x.k) })).filter(x => x.k);
-  return list.filter((x, i) => list.findIndex(y => y.k === x.k) === i && !(x.k[0] === 'w' && list.some(y => y.k === sagaRef(sagaKeyOf(x.k)))));
+  return list.filter((x, i) => list.findIndex(y => y.k === x.k) === i && !(x.k[0] === 'w' && refKeys(x.k).some(k => list.some(y => y.k === sagaRef(k)))));
 }
 const CW = 70, CH = 105, CG = 8, HEAD = 58, SERIF = 'Cormorant, Georgia, serif', SANS = 'Inter, system-ui, "Segoe UI", Roboto, sans-serif';
 let measure;
@@ -115,7 +117,9 @@ function uniGeo(u, skip) {
   });
   const keys = new Set(nodes.flatMap(n => [n.k, ...n.cells.map(c => c.ref)]));
   const links = allLinks().filter(l => keys.has(l.a) && keys.has(l.b) && nodeOf(nodes, l.a) !== nodeOf(nodes, l.b));
-  const read = nodes.reduce((a, n) => a + (n.loose ? +!!n.cells[0].read : n.read), 0), total = nodes.reduce((a, n) => a + (n.loose ? 1 : n.total), 0), sagas = nodes.filter(n => !n.loose).length;
+  // Un libro que sale en dos sagas del mapa cuenta una vez.
+  const seen = new Set(), twice = nodes.filter(n => !n.loose).flatMap(n => n.cells).filter(c => c.work && !isExtra(c.work) && (seen.has(c.ref) || !seen.add(c.ref)));
+  const read = nodes.reduce((a, n) => a + (n.loose ? +!!n.cells[0].read : n.read), 0) - twice.filter(c => c.read).length, total = nodes.reduce((a, n) => a + (n.loose ? 1 : n.total), 0) - twice.length, sagas = nodes.filter(n => !n.loose).length;
   const figures = [`${read} leídos de ${total}`, sagas && sagas + (sagas === 1 ? ' saga' : ' sagas')].filter(Boolean).join('  ·  ');
   let title = titleBox(u, 890, figures);
   const all = nodes.length && title.placed ? [...nodes, title] : nodes, fresh = nodes.some(n => n.x === undefined || n.y === undefined);
@@ -468,8 +472,8 @@ function refSheet(ref, id) {
 function linkForm({ id = '', a = '', universe = '' }) {
   const cur = id && allLinks().find(l => l.id === id); if (id && !cur) return;
   const u = DB.get(universe), first = cur ? cur.a : a, second = cur ? cur.b : '';
-  const top = ref => { const key = ref && sagaKeyOf(ref); return key && (ref[0] !== 'w' || tops.includes(sagaRef(key))) ? sagaRef(key) : ref; };
-  let tops = u ? uniNodes(u).map(n => n.k) : [...uniq(DB.all('work').map(w => w.saga && norm(w.saga))).map(sagaRef), ...DB.all('work').filter(w => !w.saga).map(w => 'w:' + w.id)];
+  const top = ref => { const keys = refKeys(ref), key = keys.find(k => tops.includes(sagaRef(k))) || (ref && ref[0] !== 'w' && keys[0]); return key ? sagaRef(key) : ref; };
+  let tops = u ? uniNodes(u).map(n => n.k) : [...allSagaKeys().map(sagaRef), ...DB.all('work').filter(w => !sagasOf(w).length).map(w => 'w:' + w.id)];
   for (const x of [first, second]) if (x && !tops.includes(top(x))) tops.push(top(x));
   const byName = (x, y) => refName(x).localeCompare(refName(y), 'es'), sagas = tops.filter(x => x[0] === 's').sort(byName), loose = tops.filter(x => x[0] !== 's').sort(byName);
   if (tops.length < 2 && sagas.length < 2 && !sagas.length) return toast('Hacen falta al menos dos sagas o libros.');
@@ -495,7 +499,7 @@ function linkForm({ id = '', a = '', universe = '' }) {
     e.preventDefault(); const x = bk(1).value, y = bk(2).value;
     if (!x || !y) return toast('Elige con qué se conecta.');
     if (x === y) return toast('Elige dos cosas distintas.');
-    if (sagaKeyOf(x) && sagaKeyOf(x) === sagaKeyOf(y)) return toast('Los libros de una misma saga ya están unidos.');
+    if (refKeys(x).some(k => refKeys(y).includes(k))) return toast('Los libros de una misma saga ya están unidos.');
     const twin = allLinks().find(l => l.id !== id && ((l.a === x && l.b === y) || (l.a === y && l.b === x)));
     if (twin) return toast('Esa conexión ya existe. Tócala para cambiarla.');
     const old = id && { ...DB.get(id) }, saved = DB.put({ ...(old || {}), type: 'link', a: x, b: y, t: type.value });
@@ -505,8 +509,8 @@ function linkForm({ id = '', a = '', universe = '' }) {
 /* Nombre y contenido de un universo. */
 function editUniverse(u) {
   const items = new Map((u?.items || []).map(x => [realRef(x.k) || x.k, x]).filter(([k]) => realRef(k)));
-  const sagas = uniq(DB.all('work').map(w => w.saga && norm(w.saga))).map(sagaRef).sort((a, b) => refName(a).localeCompare(refName(b), 'es'));
-  const m = modal(u ? 'Editar universo' : 'Nuevo universo', `<form><div class="form"><label class="full">Nombre<input name="name" required maxlength="60" value="${esc(u?.name)}" placeholder="Por ejemplo, Sadenverse"></label></div>
+  const sagas = allSagaKeys().map(sagaRef).sort((a, b) => refName(a).localeCompare(refName(b), 'es'));
+  const m = modal(u ? 'Editar universo' : 'Nuevo universo', `<form><div class="form"><label class="full">Nombre<input name="name" required maxlength="60" value="${esc(u?.name)}" placeholder="Ponle un nombre"></label></div>
     <div class="unpick"><div class="small muted">En este universo</div><div class="chips" data-in></div><input type="search" placeholder="Buscar sagas o libros para añadir…" aria-label="Buscar sagas o libros"><div class="unfound"></div>
     <details><summary class="small">＋ Hueco «?» para un libro que no tienes</summary><div class="row unigap"><input placeholder="Título (opcional)" aria-label="Título del hueco"><button type="button" class="btn small" data-gap>Añadir</button></div><p class="tiny muted">Los tomos que le falten a una saga salen solos si has indicado cuántos libros tiene.</p></details></div>
     <div class="actions">${u ? '<button type="button" class="btn danger" data-del style="margin-right:auto">Eliminar</button>' : ''}<button type="button" class="btn" data-close>Cancelar</button><button class="btn primary">Guardar</button></div></form>`);
@@ -517,7 +521,7 @@ function editUniverse(u) {
     $('[data-in]', m).innerHTML = [...items.keys()].map(k => `<button type="button" class="tagx" data-off="${esc(k)}" aria-label="Quitar ${esc(nameOf(k))}">${esc(nameOf(k))} ×</button>`).join('') || '<span class="small muted">Nada todavía. Busca abajo.</span>';
     const text = norm(q.value), fits = s => !text || norm(s).includes(text);
     const s = sagas.filter(k => !items.has(k) && fits(refName(k) + ' ' + authorFind(sagaBooks(k.slice(2))[0]))).slice(0, 40);
-    const b = DB.all('work').filter(w => !items.has('w:' + w.id) && !items.has(sagaRef(norm(w.saga))) && (text ? fits(titlesOf(w) + ' ' + authorFind(w)) : !w.saga)).sort((x, y) => x.title.localeCompare(y.title, 'es')).slice(0, text ? 40 : 15);
+    const b = DB.all('work').filter(w => !items.has('w:' + w.id) && !sagaKeys(w).some(k => items.has(sagaRef(k))) && (text ? fits(titlesOf(w) + ' ' + authorFind(w)) : !sagasOf(w).length)).sort((x, y) => x.title.localeCompare(y.title, 'es')).slice(0, text ? 40 : 15);
     found.innerHTML = `${s.length ? `<div class="tiny muted">Sagas</div>${s.map(k => `<button type="button" data-on="${esc(k)}">＋ ${esc(refName(k))} <small>${sagaBooks(k.slice(2)).length} ${sagaBooks(k.slice(2)).length === 1 ? 'libro' : 'libros'}</small></button>`).join('')}` : ''}${b.length ? `<div class="tiny muted">Libros sueltos</div>${b.map(w => `<button type="button" data-on="w:${w.id}">＋ ${esc(w.title)} <small>${esc(authorsText(w))}</small></button>`).join('')}` : ''}` || '<p class="small muted">No hay más que añadir.</p>';
   };
   q.oninput = draw; q.onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };

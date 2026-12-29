@@ -10,7 +10,7 @@ function hiddenValue(kind, value, off) {
 }
 function hiddenWork(w, off) {
   if (!w) return false;
-  return off?.has('book:' + w.id) || hiddenValue('works', w.title, off) || (w.saga && hiddenValue('sagas', w.saga, off))
+  return off?.has('book:' + w.id) || hiddenValue('works', w.title, off) || sagasOf(w).some(s => hiddenValue('sagas', s.name, off))
     || ['authors', 'genres', 'tags'].some(k => (w[k] || []).some(v => hiddenValue(k, v, off)));
 }
 
@@ -701,7 +701,7 @@ function bindHidePanel() {
   const panel = $('.hidepanel'); if (!panel) return;
   panel.addEventListener('toggle', () => store.set('hideOpen', panel.open));
   const works = DB.all('work');
-  const options = { authors: works.flatMap(w => w.authors || []), sagas: works.map(w => w.saga), genres: works.flatMap(w => w.genres || []), tags: works.flatMap(w => w.tags || []), works: works.map(w => w.title) };
+  const options = { authors: works.flatMap(w => w.authors || []), sagas: works.flatMap(w => sagasOf(w).map(s => s.name)), genres: works.flatMap(w => w.genres || []), tags: works.flatMap(w => w.tags || []), works: works.map(w => w.title) };
   HIDE_KEYS.forEach(([k]) => {
     const box = $(`[data-picker="hide-${k}"]`, panel);
     // Los títulos pueden llevar comas: se eligen de uno en uno.
