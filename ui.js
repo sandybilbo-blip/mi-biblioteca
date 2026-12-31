@@ -79,6 +79,42 @@ document.addEventListener('paste', e => {
   input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
+/* Fechas imposibles (año 0025, 2927…): se comprueban al salir de la casilla y al guardar, en todos los formularios. */
+const PAST_DATES = ['start', 'finish', 'bought', 'preordered', 'loanDate', 'loanBack', 'date'];
+const DATE_FIELDS = 'input[type=date], input[type=month], input[name=year]';
+const shownDate = i => i.offsetParent !== null && !i.disabled;
+function dateProblem(i) {
+  if (i.validity?.badInput) return 'La fecha está incompleta o no existe.';
+  if (!i.value || (i.name === 'year' && !num(i.value))) return '';
+  const now = today(), year = +i.value.slice(0, i.type === 'date' || i.type === 'month' ? i.value.indexOf('-') : undefined), form = i.form;
+  // En los retos, el inicio también puede ser futuro.
+  const past = i.type === 'date' && PAST_DATES.includes(i.name) && !form?.querySelector('[name=end]');
+  const min = ['published', 'year'].includes(i.name) ? 1400 : 1900, max = +now.slice(0, 4) + (past ? 0 : 10);
+  if (!Number.isInteger(year) || year < min || year > max) return `Revisa el año: ${year}. Tiene que estar entre ${min} y ${max}.`;
+  if (past && i.value > now) return 'Esta fecha todavía no ha llegado.';
+  const from = { finish: 'start', end: 'start', loanBack: 'loanDate' }[i.name], start = from && form?.querySelector(`[name=${from}]`);
+  if (start?.value && shownDate(start) && i.value < start.value) return `Es anterior a la fecha ${from === 'loanDate' ? 'del préstamo' : 'de inicio'}.`;
+  return '';
+}
+function checkDate(i) {
+  // Año con dos cifras: 25 es 2025 y 98 es 1998, como al pegar.
+  const x = i.type === 'date' ? i.value.match(/^00(\d\d)(-.*)$/) : i.name === 'year' ? i.value.match(/^(\d\d)()$/) : null;
+  if (x) { i.value = (+x[1] > 70 ? '19' : '20') + x[1] + x[2]; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }
+  const text = dateProblem(i), box = i.closest('label') || i.parentElement;
+  box.querySelector('.dateerr')?.remove(); i.toggleAttribute('aria-invalid', !!text);
+  if (text) { const e = document.createElement('small'); e.className = 'dateerr'; e.setAttribute('role', 'alert'); e.textContent = text; i.after(e); }
+  return !text;
+}
+// Con un máximo, el navegador no deja escribir años de más de cuatro cifras.
+document.addEventListener('focusin', e => { if (e.target.matches?.('input[type=date]') && !e.target.max) e.target.max = '9999-12-31'; });
+document.addEventListener('focusout', e => { if (e.target.matches?.(DATE_FIELDS) && shownDate(e.target)) checkDate(e.target); });
+document.addEventListener('input', e => { if (e.target.matches?.(DATE_FIELDS)) { e.target.removeAttribute('aria-invalid'); (e.target.closest('label') || e.target.parentElement).querySelector('.dateerr')?.remove(); } });
+document.addEventListener('submit', e => {
+  const bad = [...e.target.querySelectorAll(DATE_FIELDS)].filter(shownDate).filter(i => !checkDate(i));
+  if (!bad.length) return;
+  e.preventDefault(); e.stopImmediatePropagation(); bad[0].focus(); bad[0].scrollIntoView({ block: 'center' });
+}, true);
+
 /* «Tu año, día a día» y la fila de favoritos no muestran barra: con ratón se arrastran. */
 (() => {
   let drag = null, moved = false;

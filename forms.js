@@ -212,11 +212,11 @@ function coverUpload(m) {
     const file = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
     if (!file) return;
     e.preventDefault();
-    try { input.value = await shrinkImage(file); toast('Portada pegada. Pulsa Guardar.'); } catch (err) { toast(err.message); }
+    try { input.value = await shrinkImage(file); input.dispatchEvent(new Event('change')); toast('Portada pegada. Pulsa Guardar.'); } catch (err) { toast(err.message); }
   });
   $('input[type=file]', box).onchange = async e => {
     if (!e.target.files[0]) return;
-    try { input.value = await shrinkImage(e.target.files[0]); toast('Portada preparada. Pulsa Guardar.'); }
+    try { input.value = await shrinkImage(e.target.files[0]); input.dispatchEvent(new Event('change')); toast('Portada preparada. Pulsa Guardar.'); }
     catch (err) { toast(err.message); }
   };
 }
@@ -510,17 +510,31 @@ function editEdition(w, e) {
   // Al añadir: primero formato y colaboración, después lo del ejemplar y por último la edición.
   const fields = e ? all : [all[0], format0, [own[0], own[1], own[2], { ...own[3], full: true }], preorderField, ...buyFields, platformField(), ...collabFields(), ...all.slice(1).filter(f => f !== format0)];
   const main = mainEdition(w), source = coverOf(main) ? (main.cover ? main.id : main.coverFrom) : '';
-  let fresh = !source;
+  const others = otherCovers(w, e);
+  let fresh = !source, chosen = e ? (!e.cover && e.coverFrom) || '' : source;
   const m = formModal(e ? 'Editar edición' : 'Añadir edición', fields, e || { own: 'En propiedad' }, v => {
-    if (e) DB.put({ ...e, ...v, ...(v.cover ? { coverFrom: '' } : {}) });
+    if (e) {
+      // Si otras ediciones usaban la portada de esta, la conservan.
+      if (chosen && e.cover) freeCovers(e);
+      DB.put({ ...e, ...v, ...(chosen ? { cover: '', coverFrom: chosen } : { coverFrom: '' }) });
+    }
     else if (!askCollab(m)) return false;
     else {
       const { edition } = createBook({ ...v, cover: fresh ? v.cover : '', ...copyData(v, v.own, isDigital(v)), own: v.own, editionTitle: v.title, workId: w.id, binding: isDigital(v) ? '' : v.binding });
-      if (!fresh) DB.put({ ...edition, coverFrom: source });
+      if (!fresh && chosen) DB.put({ ...edition, coverFrom: chosen });
     }
   });
   coverUpload(m);
-  if (!e && source) askNewCover(m, coverHTML(w.title, coverOf(main)), yes => fresh = yes);
+  if (!e && source) {
+    askNewCover(m, others.length > 1 ? '' : coverHTML(w.title, coverOf(main)), yes => fresh = yes);
+    if (others.length > 1) { const box = $('.keepcover', m); box.innerHTML = '<div></div>'; coverPicks(box.firstChild, others, () => chosen, id => chosen = id || chosen); }
+  }
+  if (e && others.length) {
+    const input = m.querySelector('[name=cover]'), box = document.createElement('div'); box.className = 'full';
+    m.querySelector('.coverline').after(box);
+    const draw = coverPicks(box, others, () => chosen, id => chosen = id, () => input.value && { id: '', src: input.value, text: input.value === e.cover ? 'La actual' : 'Nueva' });
+    input.addEventListener('change', () => { if (input.value) chosen = ''; draw(); });
+  }
   const format = m.querySelector('[name=format]');
   const byFormat = () => {
     const digital = isDigital({ format: format.value });
@@ -538,6 +552,22 @@ function editEdition(w, e) {
   format.addEventListener('change', () => states(true));
   states();
 }
+/* Portadas de las otras ediciones del libro, sin repetir imagen. */
+function otherCovers(w, e) {
+  const seen = new Set(e?.cover ? [e.cover] : []);
+  return editionsOf(w).filter(x => x.id !== e?.id && x.cover && !seen.has(x.cover) && seen.add(x.cover)).map(x => ({ id: x.id, src: x.cover, text: [x.language, isDigital(x) ? (x.format === FORMATS[2] ? 'Audiolibro' : 'Ebook') : 'Físico'].filter(Boolean).join(' · ') }));
+}
+/* Fila de miniaturas para elegir una. «own» es la portada propia de la edición, si la tiene. */
+function coverPicks(box, others, get, set, own = () => null) {
+  const draw = () => {
+    const mine = own(), list = [...(mine ? [mine] : []), ...others];
+    box.innerHTML = `<div class="tiny muted">Portadas de este libro: toca la que quieras usar.</div><div class="cpicks">${list.map(o => `<button type="button" data-id="${esc(o.id)}" class="${get() === o.id ? 'on' : ''}" aria-pressed="${get() === o.id}">${coverHTML('', o.src)}<small>${esc(o.text)}</small></button>`).join('')}</div>`;
+  };
+  box.addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (!b) return; set(b.dataset.id && b.dataset.id === get() ? '' : b.dataset.id); draw(); });
+  draw(); return draw;
+}
+/* Las ediciones que usan la portada de «e» se quedan con ella. */
+const freeCovers = e => DB.all('edition').filter(x => x.coverFrom === e.id && !x.cover).forEach(x => DB.put({ ...x, cover: e.cover, coverFrom: '' }));
 /* «¿Portada nueva?»: si no, la edición usa la que ya tienes. */
 function askNewCover(m, preview, onChange) {
   const input = m.querySelector('[name=cover]'), upload = m.querySelector('.coverline').parentElement, urlField = input.closest('label');
@@ -557,7 +587,7 @@ function deleteEdition(e) {
   confirmDo('¿Eliminar esta edición y sus ejemplares?\n\nTus lecturas hechas con ella se conservan en el historial.', () => {
     DB.where('reading', 'editionId', e.id).forEach(r => DB.put({ ...r, snapshot: snapshot(e) }));
     // Las ediciones que usaban su portada se quedan con ella; si daba el título, vuelve el original.
-    DB.all('edition').filter(x => x.coverFrom === e.id && !x.cover).forEach(x => DB.put({ ...x, cover: e.cover, coverFrom: '' }));
+    freeCovers(e);
     const w = DB.get(e.workId);
     if (w?.baseTitle && e.title === w.title) DB.put({ ...w, title: w.baseTitle });
     DB.remove(e.id, ...copiesOf(e).map(c => c.id));
