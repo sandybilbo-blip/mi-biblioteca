@@ -97,14 +97,16 @@ const GAPS = {
   date: { name: 'Fecha de publicación', on: 'edition', how: 'one', type: 'date', field: 'published', icon: 'M5 6h14v14H5zM5 10h14M9 4v4M15 4v4', test: e => blank(e.published) },
   pub: { name: 'Editorial', on: 'edition', how: 'many', field: 'publisher', icon: 'M5 20V9l7-5 7 5v11zM10 20v-6h4v6', test: e => blank(e.publisher) },
   lang: { name: 'Idioma', on: 'edition', how: 'many', field: 'language', icon: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16', test: e => blank(e.language) },
+  isbn: { name: 'ISBN', on: 'edition', how: 'one', type: 'text', mode: 'text', field: 'isbn', hint: 'Con o sin guiones', icon: 'M4 6v12M7 6v12M10 6v12M14 6v12M17 6v12M20 6v12', test: e => blank(e.isbn) },
+  genre: { name: 'Géneros', on: 'work', how: 'many', field: 'genres', multi: true, icon: 'M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z', test: w => !(w.genres || []).length },
   bind: { name: 'Encuadernación', sub: 'Físicos en propiedad', on: 'edition', how: 'many', field: 'binding', base: ['Tapa blanda', 'Tapa dura', 'Bolsillo'], icon: 'M6 4h12v16H6zM9 4v16', test: e => !isDigital(e) && blank(e.binding) && ownsEdition(e) },
   plat: { name: 'Plataforma', sub: 'Ebooks y audiolibros en propiedad', on: 'copy', how: 'many', field: 'platform', base: ['Kindle', 'Kobo', 'Google Play Libros', 'Apple Books', 'Audible', 'Storytel'], icon: 'M7 3h10v18H7zM11 18h2', test: (c, e) => isOwn(c) && isDigital(e) && blank(c.platform) },
-  price: { name: 'Precio', sub: 'En propiedad', on: 'copy', how: 'one', type: 'text', field: 'price', hint: 'En euros: 18,90', icon: 'M17 7a6 6 0 1 0 0 10M5 10.5h8M5 13.5h8', test: c => isOwn(c) && blank(c.price) },
+  price: { name: 'Precio', sub: 'En propiedad', on: 'copy', how: 'one', type: 'text', field: 'price', hint: 'En euros: 18,90', icon: 'M17 7a6 6 0 1 0 0 10M5 10.5h8M5 13.5h8', test: (c, e) => isOwn(c) && blank(c.price) && !(c.collab && !isDigital(e)) },
   buy: { name: 'Fecha de compra', sub: 'En propiedad', on: 'copy', how: 'one', type: 'date', field: 'bought', icon: 'M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0', test: c => isOwn(c) && blank(c.bought) },
   trope: { name: 'Tropes', sub: 'Solo libros leídos', on: 'work', how: 'many', field: 'tags', multi: true, icon: 'M4 12V5h7l9 9-7 7zM8 9h.1', test: w => !(w.tags || []).length && wasRead(w) },
   set: { name: 'Ambientación', sub: 'Solo libros leídos', on: 'work', how: 'many', field: 'settings', icon: 'M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.500-6 10-6 10zM12 11h.1', test: w => !(w.settings || []).length && wasRead(w) }
 };
-const GAP_GROUPS = [['Portadas', ['cover', 'link']], ['Del libro', ['pages', 'time', 'date', 'pub', 'lang']], ['De tus ejemplares', ['bind', 'plat', 'price', 'buy']], ['De tus leídos', ['trope', 'set']]];
+const GAP_GROUPS = [['Portadas', ['cover', 'link']], ['Del libro', ['pages', 'time', 'date', 'pub', 'lang', 'isbn', 'genre']], ['De tus ejemplares', ['bind', 'plat', 'price', 'buy']], ['De tus leídos', ['trope', 'set']]];
 const GAP_KEYS = GAP_GROUPS.flatMap(g => g[1]);
 /* Pospuesto hasta una fecha o «nunca»; se guarda en el propio registro, por dato. */
 const putOff = (r, k) => { const v = r.skip?.[k]; return v && (v === 'nunca' || v > today()) ? v : ''; };
@@ -118,6 +120,10 @@ function gapsOf(w, off = false) {
 const missingOf = w => gapsOf(w);
 const anyMissing = () => DB.all('work').some(w => gapsOf(w).length);
 const gapEdition = x => x.e ? [x.e.language, x.e.format === FORMATS[1] ? 'Ebook' : x.e.format === FORMATS[2] ? 'Audiolibro' : 'Físico'].filter(Boolean).join(' · ') : '';
+/* En una colaboración no hay compra: la fecha es la de recepción. */
+const gapName = x => x.k === 'buy' && DB.get(x.id)?.collab ? 'Fecha en que lo recibiste' : GAPS[x.k].name;
+/* Cambios para que una edición use la portada de otra. Las que usaban la suya pasan también a la nueva. */
+const borrowCover = (id, from) => [[id, { cover: '', coverFrom: from }], ...DB.where('edition', 'coverFrom', id).filter(x => !x.cover).map(x => [x.id, { coverFrom: from }])];
 /* Guarda varios cambios [[id, cambios]] de una vez y devuelve cómo deshacerlos. */
 function saveGaps(changes) {
   const merged = new Map(); for (const [id, c] of changes) merged.set(id, { ...merged.get(id), ...c });
@@ -139,6 +145,7 @@ function gapPatch(k, value) {
   if (k === 'pages') { const n = Math.round(num(value)); return n > 0 ? { pages: String(n) } : (toast('Escribe el número de páginas.'), null); }
   if (k === 'price') { const t = String(value).replace('€', '').trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(t) ? { price: t } : (toast('Escribe el precio, por ejemplo 18,90.'), null); }
   if (k === 'time') { const x = String(value).trim().match(/^(\d{1,3})(?:\s*[:h]\s*(\d{1,2}))?/), m = x ? +x[1] * 60 + +(x[2] || 0) : 0; return m ? { minutes: String(m) } : (toast('Escribe la duración en horas y minutos, por ejemplo 10:25.'), null); }
+  if (k === 'isbn') { const t = String(value).replace(/[\s-]/g, '').toUpperCase(), ok = isbnOf(t) || (/^B[0-9A-Z]{9}$/.test(t) ? t : ''); return ok ? { isbn: ok } : (toast('Revisa el ISBN: tiene que tener 10 o 13 cifras (o ser un código de Amazon, B0…).'), null); }
   if (k === 'date') return { published: value, year: value.slice(0, 4) };
   if (g.multi) return { [g.field]: value };
   return { [g.field]: k === 'set' ? [value] : value };
@@ -146,7 +153,7 @@ function gapPatch(k, value) {
 /* Portadas de los catálogos para una edición, sin repetir. */
 const coverCache = new Map();
 async function findCovers(e, w) {
-  const key = e.id + w.title; if (coverCache.has(key)) return coverCache.get(key);
+  const key = e.id + w.title + (e.isbn || ''); if (coverCache.has(key)) return coverCache.get(key);
   const isbn = isbnOf(e.isbn || ''), title = e.title || w.title, pick = l => { const seen = new Set(); return l.filter(r => r.cover && !seen.has(r.cover) && seen.add(r.cover)); };
   let found = isbn ? pick((await searchCatalog(isbn)).results).map(r => ({ ...r, exact: true })) : [];
   if (found.length < 3) { const q = `${title} ${w.authors?.[0] || ''}`.trim(); found = [...found, ...pick(rankResults(q, (await searchCatalog(q)).results).best).filter(r => !found.some(f => f.cover === r.cover))]; }
@@ -204,7 +211,7 @@ function completeData(workId) {
     wire();
     const draw = () => {
       const l = all.filter(x => norm(titlesOf(x.w) + ' ' + authorFind(x.w) + ' ' + sagaText(x.w)).includes(norm(find)));
-      $('.flist', box).innerHTML = l.slice(0, shown).map(x => `<button type="button" class="fbook" data-w="${x.w.id}">${workCover(x.w)}<span><b>${esc(x.w.title)}</b><small>${esc(authorsText(x.w))}</small><em>${uniq(x.n.map(g => GAPS[g.k].name)).join(' · ')}</em></span><u>${x.n.length}</u></button>`).join('') + (l.length > shown ? `<button type="button" class="btn small more" data-more>Ver más (${l.length - shown})</button>` : '') || (all.length ? '<p class="small muted">Ningún libro con ese nombre.</p>' : fine('¡Todo completo!'));
+      $('.flist', box).innerHTML = l.slice(0, shown).map(x => `<button type="button" class="fbook" data-w="${x.w.id}">${workCover(x.w)}<span><b>${esc(x.w.title)}</b><small>${esc(authorsText(x.w))}</small><em>${uniq(x.n.map(gapName)).join(' · ')}</em></span><u>${x.n.length}</u></button>`).join('') + (l.length > shown ? `<button type="button" class="btn small more" data-more>Ver más (${l.length - shown})</button>` : '') || (all.length ? '<p class="small muted">Ningún libro con ese nombre.</p>' : fine('¡Todo completo!'));
     };
     draw();
     $('.ffind', box).oninput = e => { find = e.target.value; shown = 60; draw(); };
@@ -212,7 +219,7 @@ function completeData(workId) {
   }
   function showHidden() {
     const l = hiddenList().sort(order);
-    frame('Ocultos', 'Lo que has dejado para más adelante o no quieres que te pregunte.', `<div class="fscroll"><div class="fbox">${l.map((x, i) => { const v = putOff(DB.get(x.id), x.k); return `<div class="fhid">${coverFor(x)}<span>${esc(x.w.title)}<small>${GAPS[x.k].name} · ${v === 'nunca' ? 'No preguntar más' : 'Vuelve el ' + fdate(v)}</small></span><button type="button" class="btn small" data-i="${i}">Recuperar</button></div>`; }).join('') || '<p class="small muted">No hay nada oculto.</p>'}</div></div>`, home);
+    frame('Ocultos', 'Lo que has dejado para más adelante o no quieres que te pregunte.', `<div class="fscroll"><div class="fbox">${l.map((x, i) => { const v = putOff(DB.get(x.id), x.k); return `<div class="fhid">${coverFor(x)}<span>${esc(x.w.title)}<small>${gapName(x)} · ${v === 'nunca' ? 'No preguntar más' : 'Vuelve el ' + fdate(v)}</small></span><button type="button" class="btn small" data-i="${i}">Recuperar</button></div>`; }).join('') || '<p class="small muted">No hay nada oculto.</p>'}</div></div>`, home);
     $$('[data-i]', box).forEach(b => b.onclick = () => { const x = l[b.dataset.i]; saveGaps([[x.id, { skip: { ...DB.get(x.id).skip, [x.k]: '' } }]]); showHidden(); toast(`Vuelve a salir en «${GAPS[x.k].name}».`); });
   }
   function later(el, list, then) {
@@ -231,77 +238,100 @@ function completeData(workId) {
     if (pos >= l.length) pos = 0;
     if (g.how === 'many') many(l, g); else single(l, g);
   }
-  const chips = (k, on, attr) => { const v = gapValues(k); return `<div class="fvals">${v.top.map(x => `<button type="button" class="chip${on.includes(x) ? ' on' : ''}" ${attr}="${esc(x)}" aria-pressed="${on.includes(x)}">${esc(x)}</button>`).join('')}`; };
-  const other = (k, attr, value = '') => `<input placeholder="Otro…" aria-label="Otro valor de ${GAPS[k].name}" ${attr} list="gap-${k}" autocomplete="off" value="${esc(value)}"><datalist id="gap-${k}">${gapValues(k).all.map(v => `<option value="${esc(v)}">`).join('')}</datalist></div>`;
-  const typed = (k, text) => (GAPS[k].multi ? list(text) : [text.trim()]).filter(Boolean).map(v => sameName(v, gapValues(k).all));
+  /* Etiquetas con los valores más usados y, debajo, una casilla para buscar otro o crearlo. Lo elegido sale siempre como etiqueta marcada. */
+  const valuesHTML = (k, on, text = '') => `<div class="fvals"></div><div class="field fadd"${GAPS[k].multi ? '' : ' data-single'} data-hint="Buscar o añadir…"><input type="hidden" value="${esc(on.join(', '))}"><div class="pickbox"><span class="picked" hidden></span><input type="text" class="pick-q" aria-label="Buscar o añadir: ${GAPS[k].name}" autocomplete="off" value="${esc(text)}"><span class="caret" aria-hidden="true">▾</span></div><div class="droplist" hidden><div class="options"></div><button type="button" class="pick-new" hidden></button></div></div>`;
+  function wireValues(root, k, change) {
+    const multi = GAPS[k].multi, known = gapValues(k), pick = $('.fadd', root), q = $('.pick-q', root), row = $('.fvals', root);
+    initPicker(pick, known.all);
+    const paint = () => {
+      const on = pick.values(), has = new Set(on.map(norm)), top = new Set(known.top.map(norm));
+      row.innerHTML = [...known.top, ...on.filter(v => !top.has(norm(v)))].map(v => `<button type="button" class="chip${has.has(norm(v)) ? ' on' : ''}" data-v="${esc(v)}" aria-pressed="${has.has(norm(v))}">${esc(v)}</button>`).join('');
+    };
+    row.onclick = e => {
+      const b = e.target.closest('[data-v]'); if (!b) return;
+      const v = b.dataset.v, had = pick.values(), on = had.some(x => norm(x) === norm(v));
+      if (!multi) q.value = '';
+      pick.set(on ? had.filter(x => norm(x) !== norm(v)).join(', ') : multi ? [...had, v].join(', ') : v);
+    };
+    $('input[type=hidden]', pick).addEventListener('change', () => { paint(); change(pick.values(), q.value); });
+    q.addEventListener('input', () => change(pick.values(), q.value));
+    for (const t of ['focus', 'input']) q.addEventListener(t, () => requestAnimationFrame(() => { if (!$('.droplist', pick).hidden) pick.scrollIntoView({ block: 'nearest' }); }));
+    paint(); return pick;
+  }
   function many(l, g) {
+    let text = '';
     const k = key, id = x => x.id, seen = {}; l.forEach(x => seen[x.w.id] = (seen[x.w.id] || 0) + 1);
     frame(g.name, 'Marca los libros y elige el valor: se aplica a todos a la vez.', `${l.length > 15 ? `<input type="search" class="ffind" placeholder="Buscar por título, autor o saga…" aria-label="Buscar libro" value="${esc(find)}">` : ''}<div class="fscroll"><div class="fgrid">${l.map(x => `<button type="button" class="fpick" data-id="${x.id}" aria-pressed="false" title="${esc(x.w.title)}">${coverFor(x)}<small>${esc(x.w.title)}${seen[x.w.id] > 1 ? ` · ${esc(gapEdition(x))}` : ''}</small></button>`).join('')}</div></div>
-      <div class="ftray"><div class="ftop"><span data-n></span><button type="button" class="linkbtn" data-all></button></div>${chips(k, [...vals], 'data-v')}${other(k, 'data-other')}<div class="fend2"><button type="button" class="linkbtn" data-later>Más adelante…</button><button type="button" class="btn primary" data-apply>Aplicar</button></div></div>`, home);
-    const cells = $$('.fpick', box), q = $('.ffind', box), extra = $('[data-other]', box), seenCells = () => cells.filter(c => !c.hidden);
+      <div class="ftray"><div class="ftop"><span data-n></span><button type="button" class="linkbtn" data-all></button></div><div data-values>${valuesHTML(k, [...vals])}</div><div class="fend2"><button type="button" class="linkbtn" data-later>Más adelante…</button><button type="button" class="btn primary" data-apply>Aplicar</button></div></div>`, home);
+    const cells = $$('.fpick', box), q = $('.ffind', box), seenCells = () => cells.filter(c => !c.hidden);
     const paint = () => {
       const n = sel.size, all = seenCells().length && seenCells().every(c => sel.has(c.dataset.id));
       cells.forEach(c => c.setAttribute('aria-pressed', sel.has(c.dataset.id)));
-      $$('[data-v]', box).forEach(b => { const on = vals.has(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
       $('[data-n]', box).innerHTML = n ? `<b>${n}</b> ${n === 1 ? 'elegido' : 'elegidos'}` : 'Ninguno elegido';
       $('[data-all]', box).textContent = all ? 'Quitar todos' : `Marcar todos (${seenCells().length})`;
       $('.ftray', box).classList.toggle('off', !n);
-      $('[data-apply]', box).textContent = n ? 'Aplicar a ' + n : 'Aplicar'; $('[data-apply]', box).disabled = !n || !(vals.size || extra.value.trim()); $('[data-later]', box).disabled = !n;
+      $('[data-apply]', box).textContent = n ? 'Aplicar a ' + n : 'Aplicar'; $('[data-apply]', box).disabled = !n || !(vals.size || text.trim()); $('[data-later]', box).disabled = !n;
     };
     const filter = () => { cells.forEach((c, i) => c.hidden = !norm(titlesOf(l[i].w) + ' ' + authorFind(l[i].w) + ' ' + sagaText(l[i].w)).includes(norm(find))); paint(); };
     sel = new Set([...sel].filter(i => l.some(x => id(x) === i)));
     $('.fgrid', box).onclick = e => { const c = e.target.closest('.fpick'); if (!c) return; sel.has(c.dataset.id) ? sel.delete(c.dataset.id) : sel.add(c.dataset.id); paint(); };
     $('[data-all]', box).onclick = () => { const l = seenCells(), all = l.every(c => sel.has(c.dataset.id)); l.forEach(c => all ? sel.delete(c.dataset.id) : sel.add(c.dataset.id)); paint(); };
-    $('.fvals', box).onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; const v = b.dataset.v, had = vals.has(v); if (!g.multi) { vals.clear(); extra.value = ''; } had ? vals.delete(v) : vals.add(v); paint(); };
-    extra.oninput = () => { if (!g.multi && extra.value.trim()) vals.clear(); paint(); };
-    extra.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const b = $('[data-apply]', box); if (!b.disabled) b.click(); } };
+    const pick = wireValues($('[data-values]', box), k, (v, t) => { vals = new Set(v); text = t; paint(); });
     if (q) q.oninput = () => { find = q.value; filter(); }; else find = '';
     const chosen = () => l.filter(x => sel.has(x.id));
     $('[data-later]', box).onclick = e => later(e.target, chosen(), () => { sel.clear(); open(); });
     $('[data-apply]', box).onclick = () => {
-      const v = uniq([...vals, ...typed(k, extra.value)]), got = chosen(), undo = saveGaps(got.map(x => [x.id, gapPatch(k, g.multi ? v : v[0])]));
+      pick.commit(); const v = [...vals]; if (!v.length) return;
+      const got = chosen(), undo = saveGaps(got.map(x => [x.id, gapPatch(k, g.multi ? v : v[0])]));
       const redo = () => { sel.clear(); vals.clear(); open(); }; redo(); said(`${v.join(', ')}: ${got.length} ${got.length === 1 ? 'libro' : 'libros'}.`, undo, redo);
     };
     filter();
   }
-  const uploads = text => `<div class="fups"><label class="btn small">${text}<input type="file" accept="image/*" hidden data-file></label><button type="button" class="btn small" data-paste>Pegar imagen</button></div>`;
+  const uploads = (text, search) => `<div class="fups"><label class="btn small">${text}<input type="file" accept="image/*" hidden data-file></label>${search ? '<button type="button" class="btn small" data-search>Buscar portada</button>' : ''}<button type="button" class="btn small" data-paste>Pegar imagen</button></div>`;
   const wireUploads = (root, done) => {
     onImage = done;
-    $('[data-file]', root).onchange = async e => { if (!e.target.files[0]) return; try { done(await shrinkImage(e.target.files[0])); } catch (err) { toast(err.message); } };
+    $('[data-file]', root).onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const v = await shrinkImage(f); e.target.value = ''; done(v); } catch (err) { toast(err.message); } };
     $('[data-paste]', root).onclick = async () => { const v = await clipImage(); if (v) done(v); };
   };
-  /* Otras portadas del mismo libro y las de los catálogos. Devuelve si sigue en la misma pantalla. */
-  async function candidates(x, root, choose) {
-    const mine = turn, mineCovers = otherCovers(x.w, x.e).map(o => ({ cover: o.src, from: o.id, source: o.text })), note = $('[data-note]', root), row = $('.fcands', root);
-    const draw = l => { row.innerHTML = l.map((c, i) => `<button type="button" data-c="${i}" aria-pressed="false">${coverHTML('', c.cover)}<small>${esc(c.source || '')}</small></button>`).join(''); row.hidden = !l.length; $$('[data-c]', row).forEach(b => b.onclick = () => { $$('[data-c]', row).forEach(o => o.setAttribute('aria-pressed', o === b)); choose(l[b.dataset.c]); }); };
-    draw(mineCovers); note.textContent = 'Buscando portadas…';
+  /* Portadas de otras ediciones del libro. Para sustituir un enlace solo valen las imágenes guardadas. */
+  const reusable = x => otherCovers(x.w, x.e).filter(o => x.k !== 'link' || o.src.startsWith('data:')).map(o => ({ cover: o.src, from: o.id, source: o.text }));
+  function drawCovers(root, l, choose, on = '') {
+    const row = $('.fcands', root);
+    row.innerHTML = l.map((c, i) => `<button type="button" data-c="${i}" aria-pressed="${c.cover === on}">${coverHTML('', c.cover)}<small>${esc(c.source || '')}</small></button>`).join(''); row.hidden = !l.length;
+    $$('[data-c]', row).forEach(b => b.onclick = () => { $$('[data-c]', row).forEach(o => o.setAttribute('aria-pressed', o === b)); choose(l[b.dataset.c]); });
+  }
+  /* Las de otras ediciones y las de los catálogos. */
+  async function candidates(x, root, choose, on = () => '') {
+    const mine = turn, own = reusable(x), note = $('[data-note]', root);
+    drawCovers(root, own, choose, on()); note.hidden = false; note.textContent = 'Buscando portadas…';
     let found = [], failed = false; try { found = await findCovers(x.e, x.w); } catch { failed = true; }
     if (turn !== mine || !m.isConnected) return;
-    const l = [...mineCovers, ...found]; draw(l);
-    note.textContent = l.length ? 'He encontrado estas. Toca la buena:' : failed ? 'No he podido buscar: comprueba la conexión.' : 'No he encontrado ninguna portada para este libro.';
+    const l = [...own, ...found], now = on() || $('.fcands [aria-pressed=true] img', root)?.getAttribute('src') || ''; drawCovers(root, l, choose, now);
+    note.textContent = found.length ? 'He encontrado estas. Toca la buena:' : failed ? 'No he podido buscar: comprueba la conexión.' : own.length ? 'No he encontrado más. Puedes usar la de otra edición:' : 'No he encontrado ninguna portada para este libro.';
   }
   /* Lo que el catálogo sabe y a esta edición le falta. Solo si coincide el ISBN: otra edición tendría otros datos. */
   const extrasOf = (c, e) => !c?.exact ? {} : { ...(c.pages && !num(e.pages) && e.format !== FORMATS[2] ? { pages: String(c.pages) } : {}), ...(c.published && blank(e.published) ? { published: c.published, year: c.published.slice(0, 4) } : {}), ...(c.publisher && blank(e.publisher) ? { publisher: sameName(c.publisher, gapValues('pub').all) } : {}) };
   const extrasText = p => [p.pages && p.pages + ' páginas', p.published && 'publicado el ' + fdate(p.published), p.publisher].filter(Boolean).join(', ');
   const coverPatch = async c => c.from ? { cover: '', coverFrom: c.from } : { cover: await keepCover(c.cover), coverFrom: '' };
   function single(l, g) {
-    const x = l[pos], k = key, r = DB.get(x.id), side = (o, cls) => `<div class="fside ${cls}">${o ? coverFor(o) : ''}</div>`;
+    const x = l[pos], k = key, r = DB.get(x.id), again = k === 'link' ? reusable(x) : [], side = (o, cls) => `<div class="fside ${cls}">${o ? coverFor(o) : ''}</div>`;
     const body = k === 'cover' ? `<p class="fnote" data-note></p><div class="fcands" hidden></div><label class="falso" hidden><input type="checkbox" checked><span></span></label>${uploads('Subir la mía')}`
-      : k === 'link' ? `<p class="fnote">Esta portada es un enlace a otra web. Sube la tuya para que quede guardada en la app.</p>${uploads('Subir portada')}`
-      : `<label class="ffield">${g.name}<input name="${g.field}" type="${g.type}" placeholder="${g.hint || ''}"${g.type !== 'date' ? ' inputmode="decimal" autocomplete="off"' : ''}></label>${k === 'date' ? '<label class="ffield">o solo el año, si no sabes el día<input name="year" type="number" inputmode="numeric" placeholder="' + esc(r.year || 'Ej.: 2023') + '"></label>' : ''}`;
+      : k === 'link' ? `<p class="fnote">Esta portada es un enlace a otra web. ${again.length ? 'Usa la de otra edición o sube la tuya' : 'Sube la tuya'} para que quede guardada en la app.</p><div class="fcands" hidden></div>${uploads('Subir portada')}`
+      : `<label class="ffield">${gapName(x)}<input name="${g.field}" type="${g.type}" placeholder="${g.hint || ''}"${g.type !== 'date' ? ` inputmode="${g.mode || 'decimal'}" autocomplete="off"` : ''}></label>${k === 'date' ? '<label class="ffield">o solo el año, si no sabes el día<input name="year" type="number" inputmode="numeric" placeholder="' + esc(r.year || 'Ej.: 2023') + '"></label>' : ''}`;
     frame(g.name, `${pos + 1} de ${l.length}`, `<form class="fscroll fone"><div class="fstage">${side(l[pos - 1], 'prev')}<div class="fnow">${coverFor(x)}</div>${side(l[pos + 1], 'next')}<button type="button" class="rqarrow prev" aria-label="Libro anterior"${pos ? '' : ' hidden'}>${ICONS['‹'][0]}</button><button type="button" class="rqarrow next" aria-label="Libro siguiente"${pos < l.length - 1 ? '' : ' hidden'}>${ICONS['›'][0]}</button></div>
-      <h4>${esc(x.w.title)}</h4><div class="small muted">${esc(authorsText(x.w))} · ${esc(gapEdition(x))}</div>${body}<div class="fbtns"><button type="button" class="btn" data-later>Más adelante…</button>${k === 'link' ? '' : `<button class="btn primary" data-ok${k === 'cover' ? ' disabled' : ''}>Guardar y seguir</button>`}</div></form>`, home);
-    const go = n => { pos += n; open(); }, save = (patch, text = 'Guardado.') => { const undo = saveGaps([[x.id, patch]]); open(); said(text, undo, open); };
+      <h4>${esc(x.w.title)}</h4><div class="small muted">${esc(authorsText(x.w))} · ${esc(gapEdition(x))}</div>${body}<div class="fbtns"><button type="button" class="btn" data-later>Más adelante…</button>${k === 'link' && !again.length ? '' : `<button class="btn primary" data-ok${g.how !== 'one' ? ' disabled' : ''}>Guardar y seguir</button>`}</div></form>`, home);
+    const go = n => { pos += n; open(); }, save = (patch, text = 'Guardado.') => { const undo = saveGaps([...(patch.coverFrom ? borrowCover(x.id, patch.coverFrom) : []), [x.id, patch]]); open(); said(text, undo, open); };
     $('.rqarrow.prev', box).onclick = () => go(-1); $('.rqarrow.next', box).onclick = () => go(1);
     $('[data-later]', box).onclick = e => later(e.target, [x], open);
     const form = $('form', box);
     if (g.how === 'cover' || g.how === 'link') {
       let pick = null; form.onsubmit = async e => {
         e.preventDefault(); if (!pick) return; const ok = $('[data-ok]', box), now = turn; ok.disabled = true; ok.textContent = 'Guardando…';
-        const more = $('.falso input', box).checked ? extrasOf(pick, r) : {}, patch = { ...await coverPatch(pick), ...more };
+        const more = $('.falso input', box)?.checked ? extrasOf(pick, r) : {}, patch = { ...await coverPatch(pick), ...more };
         if (turn === now) save(patch, Object.keys(more).length ? 'Portada y datos guardados.' : 'Portada guardada.');
       };
       wireUploads(box, v => save({ cover: v, coverFrom: '' }, 'Portada guardada.'));
+      if (k === 'link') drawCovers(box, again, c => { pick = c; $('.fnow', box).innerHTML = coverHTML(x.w.title, c.cover); $('[data-ok]', box).disabled = false; });
       if (k === 'cover') candidates(x, box, c => {
         pick = c; $('.fnow', box).innerHTML = coverHTML(x.w.title, c.cover); $('[data-ok]', box).disabled = false;
         const p = extrasOf(c, r), also = $('.falso', box); also.hidden = !Object.keys(p).length; $('span', also).textContent = `Rellenar también lo que le falta: ${extrasText(p)}.`;
@@ -325,14 +355,17 @@ function completeData(workId) {
     if (!w) return home();
     const mine = gapsOf(w), near = n => l[i + n]?.w.id, goTo = to => { draft = {}; to ? book(to) : home(); };
     if (!mine.length) { frame(w.title, '', `${fine('¡Ficha completa!')}<div class="fbtns"><button type="button" class="btn primary" data-home>${l.length ? 'Ver más libros' : 'Volver'}</button></div>`, back); $('[data-home]', box).onclick = back; return; }
-    const several = editionsOf(w).length > 1, did = x => x.k + '|' + x.id;
+    const several = editionsOf(w).length > 1, did = x => x.k + '|' + x.id, isCover = x => ['cover', 'link'].includes(GAPS[x.k].how), covers = mine.filter(isCover);
+    /* Dos ediciones con el mismo idioma y formato se distinguen por la editorial o el año. */
+    const edName = x => { const t = gapEdition(x), twins = editionsOf(w).filter(e => gapEdition({ e }) === t); return twins.length < 2 ? t : `${t} · ${[x.e.publisher, x.e.year].filter(Boolean).join(', ') || 'n.º ' + (twins.findIndex(e => e.id === x.e.id) + 1)}`; };
+    // Si se pospone la edición de la que se tomaba la portada, las demás se quedan con ella.
+    for (const x of covers) { const from = draft[did(x)]?.src?.same; if (from && !covers.some(y => did(y) === from)) draft[did(x)] = { src: draft[from]?.src }; }
     const field = x => {
       const g = GAPS[x.k], d = draft[did(x)] || {};
-      const c = g.how === 'cover' ? `<div data-cover="${did(x)}"><p class="fnote" data-note hidden></p><div class="fcands" hidden></div><div class="fups left">${d.src ? '<span class="fready">✓ Lista para guardar</span>' : ''}<button type="button" class="btn small" data-search>Buscar portada</button>${uploads('Subir').replace('<div class="fups">', '').replace(/<\/div>$/, '')}</div></div>`
-        : g.how === 'link' ? `<div data-cover="${did(x)}"><div class="fups left">${d.src ? '<span class="fready">✓ Lista para guardar</span>' : ''}${uploads('Subir la mía').replace('<div class="fups">', '').replace(/<\/div>$/, '')}</div></div>`
-        : g.how === 'one' ? `<input class="ftext" name="${g.field}" data-d="${did(x)}" type="${g.type}" placeholder="${g.hint || ''}" aria-label="${g.name}" value="${esc(d.text || '')}"${g.type !== 'date' ? ' inputmode="decimal" autocomplete="off"' : ''}>`
-        : `<div data-many="${did(x)}">${chips(x.k, d.vals || [], 'data-v')}${other(x.k, 'data-o', d.text)}</div>`;
-      return `<div class="ffill"><div class="flab"><span>${g.name}${several && g.on !== 'work' ? `<small> · ${esc(gapEdition(x))}</small>` : ''}</span><button type="button" data-l="${did(x)}" aria-label="Más adelante: ${g.name}" aria-expanded="false">Más adelante…</button></div>${c}</div>`;
+      const c = isCover(x) ? `<div data-cover="${did(x)}"><p class="fnote" data-note hidden></p><div class="fcands" hidden></div>${uploads('Subir', x.k === 'cover').replace('"fups"', '"fups left"')}<div data-state></div></div>`
+        : g.how === 'one' ? `<input class="ftext" name="${g.field}" data-d="${did(x)}" type="${g.type}" placeholder="${g.hint || ''}" aria-label="${gapName(x)}" value="${esc(d.text || '')}"${g.type !== 'date' ? ` inputmode="${g.mode || 'decimal'}" autocomplete="off"` : ''}>`
+        : `<div data-many="${did(x)}">${valuesHTML(x.k, d.vals || [], d.text)}</div>`;
+      return `<div class="ffill"><div class="flab"><span>${gapName(x)}${several && g.on !== 'work' ? `<small> · ${esc(edName(x))}</small>` : ''}</span><button type="button" data-l="${did(x)}" aria-label="Más adelante: ${gapName(x)}" aria-expanded="false">Más adelante…</button></div>${c}</div>`;
     };
     const top = $('.fscroll', box)?.scrollTop || 0;
     frame('Por libro', `${i + 1} de ${l.length}`, `<div class="fbookhead"><a href="#/libro/${w.id}" tabindex="-1" aria-hidden="true">${workCover(w)}</a><div><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}</div><div class="small muted">${mine.length === 1 ? 'Le falta 1 dato' : `Le faltan ${mine.length} datos`}</div></div><button type="button" class="btn small round" data-prev aria-label="Libro anterior"${near(-1) ? '' : ' disabled'}>${ICONS['‹'][0]}</button><button type="button" class="btn small round" data-next aria-label="Libro siguiente"${near(1) ? '' : ' disabled'}>${ICONS['›'][0]}</button></div>
@@ -341,31 +374,54 @@ function completeData(workId) {
     const keep = (k, v) => { draft[k] = { ...draft[k], ...v }; m.dirty = true; };
     $('[data-prev]', box).onclick = () => goTo(near(-1)); $('[data-next]', box).onclick = () => goTo(near(1));
     $$('[data-d]', box).forEach(f => f.addEventListener('input', () => keep(f.dataset.d, { text: f.value })));
-    $$('[data-many]', box).forEach(b => {
-      const k = b.dataset.many, multi = GAPS[k.split('|')[0]].multi, text = $('[data-o]', b);
-      const paint = () => $$('[data-v]', b).forEach(c => { const on = (draft[k]?.vals || []).includes(c.dataset.v); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); });
-      b.addEventListener('click', e => { const c = e.target.closest('[data-v]'); if (!c) return; const v = c.dataset.v, had = draft[k]?.vals || [], on = had.includes(v); if (!multi) text.value = ''; keep(k, { vals: on ? had.filter(y => y !== v) : multi ? [...had, v] : [v], ...(multi ? {} : { text: '' }) }); paint(); });
-      text.addEventListener('input', () => { keep(k, { text: text.value, ...(multi ? {} : { vals: [] }) }); paint(); });
-      text.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
-    });
+    const picks = $$('[data-many]', box).map(b => wireValues(b, b.dataset.many.split('|')[0], (vals, text) => keep(b.dataset.many, { vals, text })));
     $$('[data-l]', box).forEach(b => b.onclick = () => later(b, [mine.find(x => did(x) === b.dataset.l)], () => book(id)));
-    $$('[data-cover]', box).forEach(b => {
-      const k = b.dataset.cover, x = mine.find(y => did(y) === k), ready = text => { $('.fready', b)?.remove(); $('.fups', b).insertAdjacentHTML('afterbegin', `<span class="fready">✓ ${text}</span>`); };
-      wireUploads(b, v => { keep(k, { src: { cover: v } }); $('.fbookhead a', box).innerHTML = coverHTML(w.title, v); $$('[data-c]', b).forEach(o => o.setAttribute('aria-pressed', false)); ready('Lista para guardar'); });
-      const s = $('[data-search]', b); if (s) s.onclick = () => { s.hidden = true; $('[data-note]', b).hidden = false; candidates(x, b, c => { keep(k, { src: c }); $('.fbookhead a', box).innerHTML = coverHTML(w.title, c.cover); ready('Lista para guardar'); }); };
+    /* Portadas: src es la imagen elegida, o { same } si es la misma que la de otra casilla. */
+    const srcOf = k => draft[k]?.src, realSrc = k => srcOf(k)?.same ? srcOf(srcOf(k).same) : srcOf(k), audio = x => x.e.format === FORMATS[2];
+    const canShare = (x, k) => did(x) !== k && (!srcOf(did(x)) || srcOf(did(x)).same === k) && !(x.k === 'link' && !srcOf(k).cover.startsWith('data:')) && srcOf(k).from !== x.id;
+    const paintCovers = () => covers.forEach(x => {
+      const k = did(x), b = $(`[data-cover="${k}"]`, box), src = srcOf(k), real = realSrc(k), from = src?.same && covers.find(y => did(y) === src.same), more = src && !src.same ? covers.filter(y => canShare(y, k)) : [];
+      $$('.fcands [data-c]', b).forEach(c => c.setAttribute('aria-pressed', !!real && $('img', c)?.getAttribute('src') === real.cover));
+      $('[data-state]', b).innerHTML = real ? `<div class="fchosen">${coverHTML('', real.cover)}<div><b>${from ? `✓ La misma que ${esc(edName(from))}` : '✓ Lista para guardar'}</b><button type="button" class="linkbtn" data-drop>Quitar</button></div></div>${more.length ? `<div class="fsame"><span>Usar también en:</span>${more.map(y => { const on = srcOf(did(y))?.same === k; return `<button type="button" class="chip${on ? ' on' : ''}" data-same="${did(y)}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(edName(y))}</button>`; }).join('')}</div>` : ''}` : '';
+      const drop = $('[data-drop]', b); if (drop) drop.onclick = () => { covers.forEach(y => { if (srcOf(did(y))?.same === k) keep(did(y), { src: null }); }); keep(k, { src: null }); paintCovers(); };
+      $$('[data-same]', b).forEach(c => c.onclick = () => { keep(c.dataset.same, { src: srcOf(c.dataset.same) ? null : { same: k } }); paintCovers(); });
     });
+    const setCover = (k, src) => {
+      const x = covers.find(y => did(y) === k), first = !srcOf(k) || srcOf(k).same; keep(k, { src });
+      // Las que tomaban la portada de esta y ya no pueden, se sueltan.
+      covers.forEach(y => { if (srcOf(did(y))?.same === k && !canShare(y, k)) keep(did(y), { src: null }); });
+      // De entrada se marcan las del mismo idioma que no tienen ninguna; los audiolibros suelen llevar otra, cuadrada.
+      if (first) covers.forEach(y => { if (y.k === 'cover' && !srcOf(did(y)) && canShare(y, k) && norm(y.e.language) && norm(y.e.language) === norm(x.e.language) && audio(y) === audio(x)) keep(did(y), { src: { same: k } }); });
+      paintCovers();
+    };
+    let touched = '';
+    covers.forEach(x => {
+      const k = did(x), b = $(`[data-cover="${k}"]`, box), own = reusable(x), note = $('[data-note]', b), choose = c => setCover(k, c);
+      b.closest('.ffill').addEventListener('pointerdown', () => touched = k);
+      wireUploads(b, v => setCover(k, { cover: v }));
+      if (own.length) { note.hidden = false; note.textContent = own.length > 1 ? 'De otras ediciones. Toca una para usarla:' : 'De otra edición. Tócala para usarla:'; drawCovers(b, own, choose); }
+      const s = $('[data-search]', b); if (s) s.onclick = () => { s.hidden = true; candidates(x, b, choose, () => realSrc(k)?.cover || ''); };
+    });
+    // Ctrl+V: en la última casilla de portada tocada; si no, en la primera vacía.
+    onImage = covers.length ? v => setCover(touched || did(covers.find(x => !srcOf(did(x))) || covers[0]), { cover: v }) : null;
+    paintCovers();
     $('form', box).onsubmit = async e => {
-      e.preventDefault(); const changes = [], go = e.submitter || $('.fend2 .btn', box), now = turn;
+      e.preventDefault(); picks.forEach(p => p.commit()); let n = 0; const changes = [], go = e.submitter || $('.fend2 .btn', box), now = turn;
       for (const x of mine) {
         const d = draft[did(x)], g = GAPS[x.k]; if (!d) continue;
-        if (d.src) { go.disabled = true; changes.push([x.id, d.src.cover.startsWith('data:') && !d.src.from ? { cover: d.src.cover, coverFrom: '' } : await coverPatch(d.src)]); continue; }
-        if (g.how === 'one') { if (blank(d.text)) continue; const p = gapPatch(x.k, d.text); if (!p) return void (go.disabled = false); changes.push([x.id, p]); }
-        if (g.how === 'many') { const v = uniq([...(d.vals || []), ...typed(x.k, d.text || '')]); if (v.length) changes.push([x.id, gapPatch(x.k, g.multi ? v : v[0])]); }
+        if (isCover(x)) {
+          const src = realSrc(did(x)), same = d.src?.same; if (!src) continue; n++;
+          const from = src.from || (same && covers.find(y => did(y) === same).id);
+          if (from) { changes.push(...borrowCover(x.id, from)); continue; }
+          go.disabled = true; changes.push([x.id, src.cover.startsWith('data:') ? { cover: src.cover, coverFrom: '' } : await coverPatch(src)]); continue;
+        }
+        if (g.how === 'one') { if (blank(d.text)) continue; const p = gapPatch(x.k, d.text); if (!p) return void (go.disabled = false); n++; changes.push([x.id, p]); }
+        if (g.how === 'many' && d.vals?.length) { n++; changes.push([x.id, gapPatch(x.k, g.multi ? d.vals : d.vals[0])]); }
       }
       if (turn !== now) return;
       const to = near(1) || near(-1);
       if (!changes.length) return goTo(near(1));
-      const undo = saveGaps(changes), n = changes.length, was = { ...draft }; goTo(to || id);
+      const undo = saveGaps(changes), was = { ...draft }; goTo(to || id);
       said(`${n} ${n === 1 ? 'dato guardado' : 'datos guardados'} en «${w.title}».`, undo, () => { draft = was; book(id); });
     };
   }

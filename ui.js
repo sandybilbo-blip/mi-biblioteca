@@ -251,7 +251,7 @@ function initPicker(box, suggestions, { comma = true } = {}) {
     const chosen = values(), has = new Set(chosen.map(norm)), text = q.value.trim();
     const matches = all().filter(o => !has.has(norm(o)) && norm(o).includes(norm(text)));
     $('.picked', box).innerHTML = chosen.map(o => `<button type="button" class="tagx" data-off="${esc(o)}" aria-label="Quitar ${esc(o)}">${esc(o)} ×</button>`).join('');
-    q.placeholder = chosen.length && single ? '' : 'Añadir…';
+    q.placeholder = box.dataset.hint || (chosen.length && single ? '' : 'Añadir…');
     $('.options', box).innerHTML = matches.map(o => `<button type="button" data-on="${esc(o)}">${esc(o)}</button>`).join('') || (text ? '' : '<div class="tiny muted none">Escribe para crear uno nuevo.</div>');
     const create = $('.pick-new', box);
     create.hidden = !text || all().some(o => norm(o) === norm(text)) || has.has(norm(text));
