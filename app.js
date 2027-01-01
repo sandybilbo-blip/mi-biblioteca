@@ -42,7 +42,8 @@ const App = {
     $('#view').innerHTML = V[page](a, b);
     const section = { deseos: 'perfil', citas: 'perfil', vida: 'perfil', libro: 'biblioteca', colecciones: 'biblioteca', autores: 'biblioteca', sagas: 'biblioteca', universos: 'biblioteca', novedades: 'inicio', colaboraciones: 'biblioteca' }[page] || page;
     $$('.nav a').forEach(n => n.classList.toggle('on', n.hash === '#/' + section));
-    $('#rateBtn').hidden = section !== 'biblioteca' || page === 'libro';
+    $('#rateBtn').hidden = $('#fillBtn').hidden = section !== 'biblioteca' || page === 'libro';
+    if (!$('#fillBtn').hidden) $('#fillBtn').classList.toggle('dot', anyMissing());
     // «Organizar», en la cabecera: solo donde hay secciones que mover.
     const screen = organizing ? '' : page === 'inicio' && DB.all('work').length ? 'home' : page === 'perfil' && !a ? 'profile' : '';
     $('#orgBtn').hidden = !screen; $('#orgBtn').dataset.id = screen;
@@ -99,20 +100,22 @@ const ACTIONS = {
   'org-send': () => sendLayout(),
   'collab-cancel': id => {
     const c = DB.get(id), off = !!c.collabCancel;
-    const set = () => { DB.put({ ...DB.get(id), collabCancel: !off }); collabUI.menu = ''; App.refresh(); toast(off ? 'Colaboración recuperada.' : 'Colaboración cancelada.'); };
+    const set = () => { DB.put({ ...DB.get(id), collabCancel: !off }); App.refresh(); toast(off ? 'Colaboración recuperada.' : 'Colaboración cancelada.'); };
     if (off) return set();
     ask('¿Cancelar esta colaboración?\n\nEl libro se queda como está y podrás recuperarla.', { title: 'Colaboración', yes: 'Cancelar colaboración', no: 'Volver', icon: '🤝' }).then(ok => { if (ok) set(); });
   },
-  'collab-tab': id => { Object.assign(collabUI, { tab: id, late: false, menu: '' }); App.refresh(); },
-  'collab-late': () => { collabUI.late = !collabUI.late; collabUI.menu = ''; App.refresh(); },
-  'collab-more': id => { collabUI.menu = collabUI.menu === id ? '' : id; App.refresh(); },
+  'collab-tab': id => { Object.assign(collabUI, { tab: id, late: false }); App.refresh(); },
+  'collab-late': () => { collabUI.late = !collabUI.late; App.refresh(); },
+  'collab-more': (id, el) => { if (el.getAttribute('aria-expanded') === 'true') closePop(); else collabMenu(id, el); },
+  'book-more': (id, el) => { if (el.getAttribute('aria-expanded') === 'true') return closePop(); const r = el.getBoundingClientRect(); bookMenu(id, r.left, r.bottom + 6, el); },
+  'complete-data': () => completeData(),
   'collab-site': (id, el) => {
     const c = DB.get(id), k = el.dataset.v, before = collabState(c);
     const next = DB.put({ ...c, [k]: !c[k] }); App.refresh();
     if (before !== 'Completada' && collabState(next) === 'Completada') toast('Colaboración completada.');
-    else if (before === 'Completada' && collabState(next) !== 'Completada') { collabUI.menu = ''; App.refresh(); toast('Vuelve a estar pendiente.'); }
+    else if (before === 'Completada' && collabState(next) !== 'Completada') toast('Vuelve a estar pendiente.');
   },
-  'collab-undo': id => { DB.put({ ...DB.get(id), collabIg: false, collabBlog: false, collabDone: false, collabWhere: '' }); collabUI.menu = ''; App.refresh(); toast('Vuelve a estar pendiente.'); },
+  'collab-undo': id => { DB.put({ ...DB.get(id), collabIg: false, collabBlog: false, collabDone: false, collabWhere: '' }); App.refresh(); toast('Vuelve a estar pendiente.'); },
   'collab-read': id => {
     const c = DB.get(id); editReading(DB.get(c.workId));
     const sel = document.querySelector('.back [name=editionId]');
@@ -122,7 +125,7 @@ const ACTIONS = {
     const c = DB.get(id);
     if (c.collabDone) { DB.put({ ...c, collabDone: false, collabWhere: '' }); App.refresh(); return toast('Vuelve a estar pendiente.'); }
     formModal('Colaboración completada', [['where', '¿Dónde la has publicado? (opcional)', 'text', { full: true, suggest: ['TikTok', 'Goodreads', 'Amazon', 'NetGalley', 'YouTube', ...allOf('copy', 'collabWhere')] }]], {}, v => {
-      DB.put({ ...DB.get(id), collabDone: true, collabCancel: false, collabWhere: v.where }); collabUI.menu = ''; toast('Colaboración completada.');
+      DB.put({ ...DB.get(id), collabDone: true, collabCancel: false, collabWhere: v.where }); toast('Colaboración completada.');
     }, { save: 'Marcar completada' });
   },
   'club-new': () => newClub(),

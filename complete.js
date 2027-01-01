@@ -1,0 +1,373 @@
+/* Menú «⋯» de los libros y las colaboraciones, y «Completar datos». */
+'use strict';
+
+/* ---------- menú emergente ---------- */
+/* items: [{ icon, text, note, on, run }], '-' para una línea o { title }. */
+function popMenu(x, y, items, from) {
+  closePop();
+  const p = document.createElement('div'); p.className = 'popmenu'; p.setAttribute('role', 'menu');
+  p.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : it.title ? `<p>${esc(it.title)}</p>` : `<button type="button" role="menuitem" data-i="${i}" class="${it.on ? 'on' : ''}"><i aria-hidden="true">${it.icon || ''}</i><span>${esc(it.text)}</span>${it.note ? `<small>${esc(it.note)}</small>` : ''}</button>`).join('');
+  document.body.append(p);
+  const r = p.getBoundingClientRect(), top = y + r.height > innerHeight - 10 ? y - r.height - 42 : y;
+  p.style.left = Math.max(10, Math.min(x, innerWidth - r.width - 10)) + 'px'; p.style.top = Math.max(10, Math.min(top, innerHeight - r.height - 10)) + 'px';
+  p.from = from; p.since = performance.now(); from?.setAttribute('aria-expanded', 'true');
+  p.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (!b) return; e.stopPropagation(); closePop(); items[b.dataset.i].run(); });
+  $('button', p)?.focus({ preventScroll: true });
+}
+function closePop(back) {
+  const p = $('.popmenu'); if (!p) return false;
+  p.from?.setAttribute('aria-expanded', 'false'); if (back && p.from?.isConnected) p.from.focus({ preventScroll: true });
+  p.remove(); return true;
+}
+const popFrom = (el, items) => { const r = el.getBoundingClientRect(); popMenu(r.left, r.bottom + 6, items, el); };
+document.addEventListener('pointerdown', e => { if (!e.target.closest?.('.popmenu, [aria-expanded=true]')) closePop(); }, true);
+// El desplazamiento que aún dura al abrirlo no cuenta.
+document.addEventListener('scroll', e => { const p = $('.popmenu'); if (p && performance.now() - p.since > 350 && !e.target.closest?.('.popmenu')) closePop(); }, true);
+addEventListener('hashchange', () => closePop());
+document.addEventListener('keydown', e => {
+  const p = $('.popmenu'); if (!p) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closePop(true); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const l = $$('button', p), i = l.indexOf(document.activeElement); l[(i + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length].focus(); }
+}, true);
+
+/* Retos activos de «Libros elegidos»: tocar uno añade el libro o lo quita. */
+function goalMenu(id, x, y) {
+  const goals = DB.all('goal').filter(g => g.type_ === 'books' && goalRange(g)[1] >= today()).sort((a, b) => goalRange(a)[1].localeCompare(goalRange(b)[1]));
+  popMenu(x, y, [
+    { title: goals.length ? 'Retos activos de libros elegidos' : 'No tienes ningún reto activo de libros elegidos' },
+    ...goals.map(g => {
+      const has = (g.bookIds || []).includes(id), n = (g.bookIds || []).filter(b => DB.get(b)).length;
+      return { icon: has ? '✓' : '＋', on: has, text: g.name, note: n + (n === 1 ? ' libro' : ' libros'), run: () => {
+        const set = on => { const now = DB.get(g.id); if (now) DB.put({ ...now, bookIds: on ? uniq([...(now.bookIds || []), id]) : (now.bookIds || []).filter(b => b !== id) }); };
+        set(!has); App.refresh(); undoToast(has ? `Quitado de «${g.name}».` : `Añadido a «${g.name}».`, () => set(has));
+      } };
+    }),
+    ...(goals.length ? [] : [{ icon: '＋', text: 'Nuevo reto con este libro', run: () => editGoal(null, { type_: 'books', bookIds: [id] }) }])
+  ]);
+}
+const goalItem = (id, x, y) => ({ icon: '⚑', text: 'Añadir a reto', note: '›', run: () => goalMenu(id, x, y) });
+function bookMenu(id, x, y, from) {
+  const w = DB.get(id); if (!w) return;
+  const reading = readingsOf(w).some(r => inProgress(r.status)), missing = missingOf(w).length;
+  popMenu(x, y, [
+    reading ? { icon: '＋', text: 'Añadir sesión', run: () => addSession(w) } : { icon: '▷', text: wasRead(w) ? 'Releer' : 'Empezar a leer', run: () => editReading(w) },
+    { icon: w.favorite ? '♥' : '♡', text: w.favorite ? 'Quitar de favoritos' : 'Marcar como favorito', run: () => { DB.put({ ...DB.get(id), favorite: !w.favorite }); App.refresh(); toast(w.favorite ? 'Quitado de favoritos.' : 'Añadido a favoritos.'); } },
+    { icon: '☰', text: 'Añadir a una lista', run: () => ownedCopies(w).length ? addToLists(w) : toast('Para añadirlo a una lista, indica antes en su ficha si lo tienes.') },
+    goalItem(id, x, y),
+    ...(missing ? [{ icon: '✎', text: 'Completar datos', note: String(missing), run: () => completeData(id) }] : [])
+  ], from);
+}
+function collabMenu(id, el) {
+  const c = DB.get(id), state = collabState(c), r = el.getBoundingClientRect(), run = (act, v) => () => ACTIONS[act](id, { dataset: { v } });
+  const site = (k, t) => ({ icon: c[k] ? '✓' : '＋', on: !!c[k], text: t, run: run('collab-site', k) });
+  popFrom(el, [
+    ...(state === 'Completada' ? [{ title: 'Publicada en' }, site('collabIg', 'Instagram'), site('collabBlog', 'Blog'), ...(c.collabDone ? [] : [{ icon: '＋', text: 'Otro sitio', run: run('collab-done') }]), '-', { icon: '↺', text: 'Volver a pendientes', run: run('collab-undo') }]
+      : state === 'Cancelada' ? [] : [{ icon: '✓', text: 'Marcar como completada', run: run('collab-done') }, { icon: '✕', text: 'Cancelar colaboración', run: run('collab-cancel') }]),
+    goalItem(c.workId, r.left, r.bottom + 6)
+  ]);
+}
+/* En Biblioteca: «⋯» al pasar el cursor; en el móvil, dejar el dedo pulsado. */
+const withDots = (w, html) => `<div class="bwrap" data-w="${w.id}">${html}<button type="button" class="bdots" data-act="book-more" data-id="${w.id}" aria-expanded="false" aria-haspopup="menu" aria-label="Opciones de ${esc(w.title)}">⋯</button></div>`;
+(() => {
+  let timer, opened = false, touch = 0;
+  const open = (box, x, y) => { clearTimeout(timer); if (opened || !box.isConnected) return; opened = true; navigator.vibrate?.(12); bookMenu(box.dataset.w, x, y); };
+  document.addEventListener('touchstart', e => {
+    opened = false; clearTimeout(timer); touch = Date.now();
+    const box = e.touches.length === 1 && e.target.closest?.('.bwrap'); if (!box) return;
+    const { clientX: x, clientY: y } = e.touches[0]; timer = setTimeout(() => open(box, x, y), 480);
+  }, { passive: true });
+  for (const t of ['touchmove', 'touchcancel']) document.addEventListener(t, () => clearTimeout(timer), { passive: true });
+  document.addEventListener('touchend', () => { clearTimeout(timer); if (opened) setTimeout(() => opened = false, 350); }, { passive: true });
+  document.addEventListener('contextmenu', e => { const box = e.target.closest?.('.bwrap'); if (!box || Date.now() - touch > 2500) return; e.preventDefault(); open(box, e.clientX, e.clientY); });
+  // Al levantar el dedo no se abre la ficha.
+  document.addEventListener('click', e => { if (opened && e.target.closest?.('.bwrap')) { e.preventDefault(); e.stopPropagation(); } }, true);
+})();
+
+/* ---------- Completar datos ---------- */
+const isOwn = c => c.state === 'En propiedad';
+const ownsEdition = e => copiesOf(e).some(isOwn);
+const blank = v => String(v ?? '').trim() === '';
+const cic = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+/* on: registro donde va el dato (edición, ejemplar u obra). how: cómo se rellena. */
+const GAPS = {
+  cover: { name: 'Sin portada', on: 'edition', how: 'cover', icon: 'M5 4h14v16H5zM5 16l5-5 4 4 2-2 3 3M14.5 8.5h.1', test: e => !coverOf(e) },
+  link: { name: 'Solo enlace', sub: 'Hay portada, pero la imagen no está guardada', on: 'edition', how: 'link', icon: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1', test: e => /^https?:/i.test(e.cover || '') },
+  pages: { name: 'Páginas', on: 'edition', how: 'one', type: 'number', field: 'pages', hint: 'Ej.: 384', icon: 'M6 4h9l4 4v12H6zM9 11h7M9 15h7', test: e => e.format !== FORMATS[2] && !num(e.pages) },
+  time: { name: 'Duración', sub: 'Audiolibros', on: 'edition', how: 'one', type: 'text', field: 'minutes', hint: 'Horas y minutos: 10:25', icon: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2', test: e => e.format === FORMATS[2] && !num(e.minutes) },
+  date: { name: 'Fecha de publicación', on: 'edition', how: 'one', type: 'date', field: 'published', icon: 'M5 6h14v14H5zM5 10h14M9 4v4M15 4v4', test: e => blank(e.published) },
+  pub: { name: 'Editorial', on: 'edition', how: 'many', field: 'publisher', icon: 'M5 20V9l7-5 7 5v11zM10 20v-6h4v6', test: e => blank(e.publisher) },
+  lang: { name: 'Idioma', on: 'edition', how: 'many', field: 'language', icon: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16', test: e => blank(e.language) },
+  bind: { name: 'Encuadernación', sub: 'Físicos en propiedad', on: 'edition', how: 'many', field: 'binding', base: ['Tapa blanda', 'Tapa dura', 'Bolsillo'], icon: 'M6 4h12v16H6zM9 4v16', test: e => !isDigital(e) && blank(e.binding) && ownsEdition(e) },
+  plat: { name: 'Plataforma', sub: 'Ebooks y audiolibros en propiedad', on: 'copy', how: 'many', field: 'platform', base: ['Kindle', 'Kobo', 'Google Play Libros', 'Apple Books', 'Audible', 'Storytel'], icon: 'M7 3h10v18H7zM11 18h2', test: (c, e) => isOwn(c) && isDigital(e) && blank(c.platform) },
+  price: { name: 'Precio', sub: 'En propiedad', on: 'copy', how: 'one', type: 'text', field: 'price', hint: 'En euros: 18,90', icon: 'M17 7a6 6 0 1 0 0 10M5 10.5h8M5 13.5h8', test: c => isOwn(c) && blank(c.price) },
+  buy: { name: 'Fecha de compra', sub: 'En propiedad', on: 'copy', how: 'one', type: 'date', field: 'bought', icon: 'M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0', test: c => isOwn(c) && blank(c.bought) },
+  trope: { name: 'Tropes', sub: 'Solo libros leídos', on: 'work', how: 'many', field: 'tags', multi: true, icon: 'M4 12V5h7l9 9-7 7zM8 9h.1', test: w => !(w.tags || []).length && wasRead(w) },
+  set: { name: 'Ambientación', sub: 'Solo libros leídos', on: 'work', how: 'many', field: 'settings', icon: 'M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.500-6 10-6 10zM12 11h.1', test: w => !(w.settings || []).length && wasRead(w) }
+};
+const GAP_GROUPS = [['Portadas', ['cover', 'link']], ['Del libro', ['pages', 'time', 'date', 'pub', 'lang']], ['De tus ejemplares', ['bind', 'plat', 'price', 'buy']], ['De tus leídos', ['trope', 'set']]];
+const GAP_KEYS = GAP_GROUPS.flatMap(g => g[1]);
+/* Pospuesto hasta una fecha o «nunca»; se guarda en el propio registro, por dato. */
+const putOff = (r, k) => { const v = r.skip?.[k]; return v && (v === 'nunca' || v > today()) ? v : ''; };
+/* Huecos de un libro: [{ k, id, w, e }]. */
+function gapsOf(w, off = false) {
+  const out = [], look = (on, r, e) => { for (const k of GAP_KEYS) { const g = GAPS[k]; if (g.on === on && !!putOff(r, k) === off && g.test(r, e)) out.push({ k, id: r.id, w, e }); } };
+  for (const e of editionsOf(w)) { look('edition', e, e); for (const c of copiesOf(e)) look('copy', c, e); }
+  look('work', w, mainEdition(w));
+  return out.sort((a, b) => GAP_KEYS.indexOf(a.k) - GAP_KEYS.indexOf(b.k));
+}
+const missingOf = w => gapsOf(w);
+const anyMissing = () => DB.all('work').some(w => gapsOf(w).length);
+const gapEdition = x => x.e ? [x.e.language, x.e.format === FORMATS[1] ? 'Ebook' : x.e.format === FORMATS[2] ? 'Audiolibro' : 'Físico'].filter(Boolean).join(' · ') : '';
+/* Guarda varios cambios [[id, cambios]] de una vez y devuelve cómo deshacerlos. */
+function saveGaps(changes) {
+  const merged = new Map(); for (const [id, c] of changes) merged.set(id, { ...merged.get(id), ...c });
+  const before = [...merged].map(([id, c]) => { const r = DB.get(id); return [id, Object.fromEntries(Object.keys(c).map(k => [k, r[k] ?? (k === 'skip' ? {} : Array.isArray(c[k]) ? [] : '')]))]; });
+  const write = l => { DB.write(l.filter(([id]) => DB.get(id)).map(([id, c]) => DB.stamp({ ...DB.get(id), ...c }))); DB.onChange(); };
+  write([...merged]); return () => write(before);
+}
+/* Los valores más usados, para elegirlos con un toque. */
+function gapValues(k, max = 10) {
+  const g = GAPS[k], n = {}, name = {};
+  for (const r of DB.all(g.on)) for (const v of [].concat(r[g.field] || [])) if (v && !/^[\d.,\s]+$/.test(v)) { const x = norm(v); n[x] = (n[x] || 0) + 1; name[x] ||= v; }
+  const all = Object.keys(n).sort((a, b) => n[b] - n[a]).map(x => name[x]), base = (g.base || []).filter(b => !n[norm(b)]);
+  return { all: [...all, ...base], top: [...all, ...base].slice(0, max) };
+}
+const sameName = (v, all) => all.find(x => norm(x) === norm(v)) || v;
+/* Lo que se guarda según el dato, o null si no es válido (y avisa). */
+function gapPatch(k, value) {
+  const g = GAPS[k];
+  if (k === 'pages') { const n = Math.round(num(value)); return n > 0 ? { pages: String(n) } : (toast('Escribe el número de páginas.'), null); }
+  if (k === 'price') { const t = String(value).replace('€', '').trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(t) ? { price: t } : (toast('Escribe el precio, por ejemplo 18,90.'), null); }
+  if (k === 'time') { const x = String(value).trim().match(/^(\d{1,3})(?:\s*[:h]\s*(\d{1,2}))?/), m = x ? +x[1] * 60 + +(x[2] || 0) : 0; return m ? { minutes: String(m) } : (toast('Escribe la duración en horas y minutos, por ejemplo 10:25.'), null); }
+  if (k === 'date') return { published: value, year: value.slice(0, 4) };
+  if (g.multi) return { [g.field]: value };
+  return { [g.field]: k === 'set' ? [value] : value };
+}
+/* Portadas de los catálogos para una edición, sin repetir. */
+const coverCache = new Map();
+async function findCovers(e, w) {
+  const key = e.id + w.title; if (coverCache.has(key)) return coverCache.get(key);
+  const isbn = isbnOf(e.isbn || ''), title = e.title || w.title, pick = l => { const seen = new Set(); return l.filter(r => r.cover && !seen.has(r.cover) && seen.add(r.cover)); };
+  let found = isbn ? pick((await searchCatalog(isbn)).results).map(r => ({ ...r, exact: true })) : [];
+  if (found.length < 3) { const q = `${title} ${w.authors?.[0] || ''}`.trim(); found = [...found, ...pick(rankResults(q, (await searchCatalog(q)).results).best).filter(r => !found.some(f => f.cover === r.cover))]; }
+  found = found.slice(0, 8); coverCache.set(key, found); return found;
+}
+/* Si la web lo permite, guarda la imagen; si no, se queda el enlace. */
+async function keepCover(url) {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 6000);
+  try { const r = await fetch(url, { signal: stop.signal }), b = await r.blob(); return r.ok && b.type.startsWith('image/') ? await shrinkImage(b) : url; } catch { return url; } finally { clearTimeout(t); }
+}
+async function clipImage() {
+  try { for (const it of await navigator.clipboard.read()) { const t = it.types.find(x => x.startsWith('image/')); if (t) return shrinkImage(await it.getType(t)); } toast('No hay ninguna imagen copiada.'); }
+  catch { toast('El navegador no deja leer lo copiado. Prueba con Ctrl+V o sube la imagen.'); }
+  return '';
+}
+
+function completeData(workId) {
+  let mode = workId ? 'book' : 'data', key = '', at = workId || '', pos = 0, find = '', shown = 60, turn = 0, onImage = null;
+  let sel = new Set(), vals = new Set(), draft = {};
+  const m = modal('Completar datos', '', { onClose: () => { document.removeEventListener('paste', paste, true); closePop(); App.refresh(); } });
+  const box = $('.modal', m); box.classList.add('fill');
+  const paste = e => {
+    const f = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith('image/')); if (!f || !onImage || !m.isConnected) return;
+    e.preventDefault(); e.stopImmediatePropagation(); shrinkImage(f).then(onImage, err => toast(err.message));
+  };
+  document.addEventListener('paste', paste, true);
+
+  const order = (a, b) => authorsText(a.w).localeCompare(authorsText(b.w), 'es') || norm(a.w.saga).localeCompare(norm(b.w.saga)) || sagaOrder(a.w) - sagaOrder(b.w) || a.w.title.localeCompare(b.w.title, 'es');
+  const gaps = () => DB.all('work').flatMap(w => gapsOf(w));
+  const byKey = k => gaps().filter(x => x.k === k).sort(order);
+  const books = () => DB.all('work').map(w => ({ w, n: gapsOf(w) })).filter(x => x.n.length).sort((a, b) => b.n.length - a.n.length || a.w.title.localeCompare(b.w.title, 'es'));
+  const coverFor = x => coverHTML(x.w.title, coverOf(x.e) || coverOf(mainEdition(x.w)));
+  const frame = (title, sub, html, back) => {
+    turn++; onImage = null; m.dirty = false;
+    box.innerHTML = `<div class="fhead2">${back ? `<button type="button" class="btn small round" data-back aria-label="Volver">${ICONS['‹'][0]}</button>` : ''}<h3>${esc(title)}</h3><button type="button" class="btn small round" data-close aria-label="Cerrar">${ICONS['✕'][0]}</button></div>${sub ? `<p class="fsub">${esc(sub)}</p>` : ''}${html}`;
+    if (back) $('[data-back]', box).onclick = back;
+  };
+  const said = (text, undo, redraw) => undoToast(text, () => { undo(); if (m.isConnected) redraw(); });
+  const hiddenList = () => DB.all('work').flatMap(w => gapsOf(w, true));
+
+  /* ---- portada de la ventana ---- */
+  const tabs = () => `<div class="fswitch" role="group" aria-label="Cómo completar">${[['data', 'Por dato'], ['book', 'Por libro']].map(([v, t]) => `<button type="button" data-mode="${v}" aria-pressed="${mode === v}">${t}</button>`).join('')}</div>`;
+  const foot = () => { const n = hiddenList().length; return n ? `<div class="ffoot"><button type="button" class="linkbtn" data-hidden>Ocultos · ${n}</button></div>` : ''; };
+  const wire = () => { $$('[data-mode]', box).forEach(b => b.onclick = () => { mode = b.dataset.mode; home(); }); const h = $('[data-hidden]', box); if (h) h.onclick = showHidden; };
+  const fine = text => `<div class="fend">🎉<b>${text}</b></div>`;
+  function home() { key = at = ''; sel.clear(); vals.clear(); pos = 0; mode === 'book' ? bookList() : dataList(); }
+  function dataList() {
+    const n = {}; for (const x of gaps()) n[x.k] = (n[x.k] || 0) + 1;
+    frame('Completar datos', '', `${tabs()}<div class="fscroll">${Object.keys(n).length ? '' : fine('¡Todo completo!')}${GAP_GROUPS.map(([t, l]) => `<div class="fgroup">${t}</div><div class="fbox">${l.filter(k => k !== 'time' || n[k]).map(k => `<button type="button" class="frow" data-k="${k}"${n[k] ? '' : ' disabled'}><i>${cic(GAPS[k].icon)}</i><span>${GAPS[k].name}${GAPS[k].sub ? `<small>${GAPS[k].sub}</small>` : ''}</span>${n[k] ? `<b>${n[k]}</b><em>›</em>` : '<em>✓</em>'}</button>`).join('')}</div>`).join('')}${foot()}</div>`);
+    wire(); $$('[data-k]', box).forEach(b => b.onclick = () => { key = b.dataset.k; pos = 0; sel.clear(); vals.clear(); open(); });
+  }
+  function bookList() {
+    const all = books();
+    frame('Completar datos', '', `${tabs()}<input type="search" class="ffind" placeholder="Buscar libro…" aria-label="Buscar libro" value="${esc(find)}"><div class="fscroll"><div class="fbox flist"></div>${foot()}</div>`);
+    wire();
+    const draw = () => {
+      const l = all.filter(x => norm(titlesOf(x.w) + ' ' + authorFind(x.w) + ' ' + sagaText(x.w)).includes(norm(find)));
+      $('.flist', box).innerHTML = l.slice(0, shown).map(x => `<button type="button" class="fbook" data-w="${x.w.id}">${workCover(x.w)}<span><b>${esc(x.w.title)}</b><small>${esc(authorsText(x.w))}</small><em>${uniq(x.n.map(g => GAPS[g.k].name)).join(' · ')}</em></span><u>${x.n.length}</u></button>`).join('') + (l.length > shown ? `<button type="button" class="btn small more" data-more>Ver más (${l.length - shown})</button>` : '') || (all.length ? '<p class="small muted">Ningún libro con ese nombre.</p>' : fine('¡Todo completo!'));
+    };
+    draw();
+    $('.ffind', box).oninput = e => { find = e.target.value; shown = 60; draw(); };
+    $('.flist', box).onclick = e => { if (e.target.closest('[data-more]')) { shown += 120; return draw(); } const b = e.target.closest('[data-w]'); if (b) { draft = {}; book(b.dataset.w); } };
+  }
+  function showHidden() {
+    const l = hiddenList().sort(order);
+    frame('Ocultos', 'Lo que has dejado para más adelante o no quieres que te pregunte.', `<div class="fscroll"><div class="fbox">${l.map((x, i) => { const v = putOff(DB.get(x.id), x.k); return `<div class="fhid">${coverFor(x)}<span>${esc(x.w.title)}<small>${GAPS[x.k].name} · ${v === 'nunca' ? 'No preguntar más' : 'Vuelve el ' + fdate(v)}</small></span><button type="button" class="btn small" data-i="${i}">Recuperar</button></div>`; }).join('') || '<p class="small muted">No hay nada oculto.</p>'}</div></div>`, home);
+    $$('[data-i]', box).forEach(b => b.onclick = () => { const x = l[b.dataset.i]; saveGaps([[x.id, { skip: { ...DB.get(x.id).skip, [x.k]: '' } }]]); showHidden(); toast(`Vuelve a salir en «${GAPS[x.k].name}».`); });
+  }
+  function later(el, list, then) {
+    const plus = n => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(new Date().getDate(), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return today(d); };
+    const go = v => () => {
+      const back = then, undo = saveGaps(list.map(x => [x.id, { skip: { ...DB.get(x.id).skip, [x.k]: v } }]));
+      back(); said(v === 'nunca' ? 'No te lo volveré a preguntar.' : `Vuelve el ${fdate(v)}.`, undo, back);
+    };
+    popFrom(el, [{ title: 'Volver a preguntarme…' }, ...[1, 3, 6].map(n => ({ icon: '◷', text: n === 1 ? 'Dentro de 1 mes' : `Dentro de ${n} meses`, run: go(plus(n)) })), '-', { icon: '⊘', text: 'No preguntar más', run: go('nunca') }]);
+  }
+
+  /* ---- por dato ---- */
+  function open() {
+    const l = byKey(key), g = GAPS[key];
+    if (!l.length) { frame(g.name, '', `${fine('¡No queda ninguno!')}<div class="fbtns"><button type="button" class="btn primary" data-home>Seguir con otro dato</button></div>`, home); $('[data-home]', box).onclick = home; return; }
+    if (pos >= l.length) pos = 0;
+    if (g.how === 'many') many(l, g); else single(l, g);
+  }
+  const chips = (k, on, attr) => { const v = gapValues(k); return `<div class="fvals">${v.top.map(x => `<button type="button" class="chip${on.includes(x) ? ' on' : ''}" ${attr}="${esc(x)}" aria-pressed="${on.includes(x)}">${esc(x)}</button>`).join('')}`; };
+  const other = (k, attr, value = '') => `<input placeholder="Otro…" aria-label="Otro valor de ${GAPS[k].name}" ${attr} list="gap-${k}" autocomplete="off" value="${esc(value)}"><datalist id="gap-${k}">${gapValues(k).all.map(v => `<option value="${esc(v)}">`).join('')}</datalist></div>`;
+  const typed = (k, text) => (GAPS[k].multi ? list(text) : [text.trim()]).filter(Boolean).map(v => sameName(v, gapValues(k).all));
+  function many(l, g) {
+    const k = key, id = x => x.id, seen = {}; l.forEach(x => seen[x.w.id] = (seen[x.w.id] || 0) + 1);
+    frame(g.name, 'Marca los libros y elige el valor: se aplica a todos a la vez.', `${l.length > 15 ? `<input type="search" class="ffind" placeholder="Buscar por título, autor o saga…" aria-label="Buscar libro" value="${esc(find)}">` : ''}<div class="fscroll"><div class="fgrid">${l.map(x => `<button type="button" class="fpick" data-id="${x.id}" aria-pressed="false" title="${esc(x.w.title)}">${coverFor(x)}<small>${esc(x.w.title)}${seen[x.w.id] > 1 ? ` · ${esc(gapEdition(x))}` : ''}</small></button>`).join('')}</div></div>
+      <div class="ftray"><div class="ftop"><span data-n></span><button type="button" class="linkbtn" data-all></button></div>${chips(k, [...vals], 'data-v')}${other(k, 'data-other')}<div class="fend2"><button type="button" class="linkbtn" data-later>Más adelante…</button><button type="button" class="btn primary" data-apply>Aplicar</button></div></div>`, home);
+    const cells = $$('.fpick', box), q = $('.ffind', box), extra = $('[data-other]', box), seenCells = () => cells.filter(c => !c.hidden);
+    const paint = () => {
+      const n = sel.size, all = seenCells().length && seenCells().every(c => sel.has(c.dataset.id));
+      cells.forEach(c => c.setAttribute('aria-pressed', sel.has(c.dataset.id)));
+      $$('[data-v]', box).forEach(b => { const on = vals.has(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+      $('[data-n]', box).innerHTML = n ? `<b>${n}</b> ${n === 1 ? 'elegido' : 'elegidos'}` : 'Ninguno elegido';
+      $('[data-all]', box).textContent = all ? 'Quitar todos' : `Marcar todos (${seenCells().length})`;
+      $('.ftray', box).classList.toggle('off', !n);
+      $('[data-apply]', box).textContent = n ? 'Aplicar a ' + n : 'Aplicar'; $('[data-apply]', box).disabled = !n || !(vals.size || extra.value.trim()); $('[data-later]', box).disabled = !n;
+    };
+    const filter = () => { cells.forEach((c, i) => c.hidden = !norm(titlesOf(l[i].w) + ' ' + authorFind(l[i].w) + ' ' + sagaText(l[i].w)).includes(norm(find))); paint(); };
+    sel = new Set([...sel].filter(i => l.some(x => id(x) === i)));
+    $('.fgrid', box).onclick = e => { const c = e.target.closest('.fpick'); if (!c) return; sel.has(c.dataset.id) ? sel.delete(c.dataset.id) : sel.add(c.dataset.id); paint(); };
+    $('[data-all]', box).onclick = () => { const l = seenCells(), all = l.every(c => sel.has(c.dataset.id)); l.forEach(c => all ? sel.delete(c.dataset.id) : sel.add(c.dataset.id)); paint(); };
+    $('.fvals', box).onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; const v = b.dataset.v, had = vals.has(v); if (!g.multi) { vals.clear(); extra.value = ''; } had ? vals.delete(v) : vals.add(v); paint(); };
+    extra.oninput = () => { if (!g.multi && extra.value.trim()) vals.clear(); paint(); };
+    extra.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const b = $('[data-apply]', box); if (!b.disabled) b.click(); } };
+    if (q) q.oninput = () => { find = q.value; filter(); }; else find = '';
+    const chosen = () => l.filter(x => sel.has(x.id));
+    $('[data-later]', box).onclick = e => later(e.target, chosen(), () => { sel.clear(); open(); });
+    $('[data-apply]', box).onclick = () => {
+      const v = uniq([...vals, ...typed(k, extra.value)]), got = chosen(), undo = saveGaps(got.map(x => [x.id, gapPatch(k, g.multi ? v : v[0])]));
+      const redo = () => { sel.clear(); vals.clear(); open(); }; redo(); said(`${v.join(', ')}: ${got.length} ${got.length === 1 ? 'libro' : 'libros'}.`, undo, redo);
+    };
+    filter();
+  }
+  const uploads = text => `<div class="fups"><label class="btn small">${text}<input type="file" accept="image/*" hidden data-file></label><button type="button" class="btn small" data-paste>Pegar imagen</button></div>`;
+  const wireUploads = (root, done) => {
+    onImage = done;
+    $('[data-file]', root).onchange = async e => { if (!e.target.files[0]) return; try { done(await shrinkImage(e.target.files[0])); } catch (err) { toast(err.message); } };
+    $('[data-paste]', root).onclick = async () => { const v = await clipImage(); if (v) done(v); };
+  };
+  /* Otras portadas del mismo libro y las de los catálogos. Devuelve si sigue en la misma pantalla. */
+  async function candidates(x, root, choose) {
+    const mine = turn, mineCovers = otherCovers(x.w, x.e).map(o => ({ cover: o.src, from: o.id, source: o.text })), note = $('[data-note]', root), row = $('.fcands', root);
+    const draw = l => { row.innerHTML = l.map((c, i) => `<button type="button" data-c="${i}" aria-pressed="false">${coverHTML('', c.cover)}<small>${esc(c.source || '')}</small></button>`).join(''); row.hidden = !l.length; $$('[data-c]', row).forEach(b => b.onclick = () => { $$('[data-c]', row).forEach(o => o.setAttribute('aria-pressed', o === b)); choose(l[b.dataset.c]); }); };
+    draw(mineCovers); note.textContent = 'Buscando portadas…';
+    let found = [], failed = false; try { found = await findCovers(x.e, x.w); } catch { failed = true; }
+    if (turn !== mine || !m.isConnected) return;
+    const l = [...mineCovers, ...found]; draw(l);
+    note.textContent = l.length ? 'He encontrado estas. Toca la buena:' : failed ? 'No he podido buscar: comprueba la conexión.' : 'No he encontrado ninguna portada para este libro.';
+  }
+  /* Lo que el catálogo sabe y a esta edición le falta. Solo si coincide el ISBN: otra edición tendría otros datos. */
+  const extrasOf = (c, e) => !c?.exact ? {} : { ...(c.pages && !num(e.pages) && e.format !== FORMATS[2] ? { pages: String(c.pages) } : {}), ...(c.published && blank(e.published) ? { published: c.published, year: c.published.slice(0, 4) } : {}), ...(c.publisher && blank(e.publisher) ? { publisher: sameName(c.publisher, gapValues('pub').all) } : {}) };
+  const extrasText = p => [p.pages && p.pages + ' páginas', p.published && 'publicado el ' + fdate(p.published), p.publisher].filter(Boolean).join(', ');
+  const coverPatch = async c => c.from ? { cover: '', coverFrom: c.from } : { cover: await keepCover(c.cover), coverFrom: '' };
+  function single(l, g) {
+    const x = l[pos], k = key, r = DB.get(x.id), side = (o, cls) => `<div class="fside ${cls}">${o ? coverFor(o) : ''}</div>`;
+    const body = k === 'cover' ? `<p class="fnote" data-note></p><div class="fcands" hidden></div><label class="falso" hidden><input type="checkbox" checked><span></span></label>${uploads('Subir la mía')}`
+      : k === 'link' ? `<p class="fnote">Esta portada es un enlace a otra web. Sube la tuya para que quede guardada en la app.</p>${uploads('Subir portada')}`
+      : `<label class="ffield">${g.name}<input name="${g.field}" type="${g.type}" placeholder="${g.hint || ''}"${g.type !== 'date' ? ' inputmode="decimal" autocomplete="off"' : ''}></label>${k === 'date' ? '<label class="ffield">o solo el año, si no sabes el día<input name="year" type="number" inputmode="numeric" placeholder="' + esc(r.year || 'Ej.: 2023') + '"></label>' : ''}`;
+    frame(g.name, `${pos + 1} de ${l.length}`, `<form class="fscroll fone"><div class="fstage">${side(l[pos - 1], 'prev')}<div class="fnow">${coverFor(x)}</div>${side(l[pos + 1], 'next')}<button type="button" class="rqarrow prev" aria-label="Libro anterior"${pos ? '' : ' hidden'}>${ICONS['‹'][0]}</button><button type="button" class="rqarrow next" aria-label="Libro siguiente"${pos < l.length - 1 ? '' : ' hidden'}>${ICONS['›'][0]}</button></div>
+      <h4>${esc(x.w.title)}</h4><div class="small muted">${esc(authorsText(x.w))} · ${esc(gapEdition(x))}</div>${body}<div class="fbtns"><button type="button" class="btn" data-later>Más adelante…</button>${k === 'link' ? '' : `<button class="btn primary" data-ok${k === 'cover' ? ' disabled' : ''}>Guardar y seguir</button>`}</div></form>`, home);
+    const go = n => { pos += n; open(); }, save = (patch, text = 'Guardado.') => { const undo = saveGaps([[x.id, patch]]); open(); said(text, undo, open); };
+    $('.rqarrow.prev', box).onclick = () => go(-1); $('.rqarrow.next', box).onclick = () => go(1);
+    $('[data-later]', box).onclick = e => later(e.target, [x], open);
+    const form = $('form', box);
+    if (g.how === 'cover' || g.how === 'link') {
+      let pick = null; form.onsubmit = async e => {
+        e.preventDefault(); if (!pick) return; const ok = $('[data-ok]', box), now = turn; ok.disabled = true; ok.textContent = 'Guardando…';
+        const more = $('.falso input', box).checked ? extrasOf(pick, r) : {}, patch = { ...await coverPatch(pick), ...more };
+        if (turn === now) save(patch, Object.keys(more).length ? 'Portada y datos guardados.' : 'Portada guardada.');
+      };
+      wireUploads(box, v => save({ cover: v, coverFrom: '' }, 'Portada guardada.'));
+      if (k === 'cover') candidates(x, box, c => {
+        pick = c; $('.fnow', box).innerHTML = coverHTML(x.w.title, c.cover); $('[data-ok]', box).disabled = false;
+        const p = extrasOf(c, r), also = $('.falso', box); also.hidden = !Object.keys(p).length; $('span', also).textContent = `Rellenar también lo que le falta: ${extrasText(p)}.`;
+      });
+      return;
+    }
+    const q = $('.ffield input', box), year = $('[name=year]', box);
+    if (matchMedia('(hover:hover)').matches) q.focus();
+    form.onsubmit = e => {
+      e.preventDefault();
+      // Con solo el año, no se vuelve a pedir el día.
+      if (k === 'date' && !q.value && year.value) return save({ year: year.value, skip: { ...r.skip, date: 'nunca' } });
+      if (!q.value.trim()) return q.focus();
+      const patch = gapPatch(k, q.value); if (patch) save(patch);
+    };
+  }
+
+  /* ---- por libro ---- */
+  function book(id) {
+    at = id; const w = DB.get(id), l = books(), i = l.findIndex(x => x.w.id === id), back = workId ? () => { workId = ''; mode = 'book'; home(); } : home;
+    if (!w) return home();
+    const mine = gapsOf(w), near = n => l[i + n]?.w.id, goTo = to => { draft = {}; to ? book(to) : home(); };
+    if (!mine.length) { frame(w.title, '', `${fine('¡Ficha completa!')}<div class="fbtns"><button type="button" class="btn primary" data-home>${l.length ? 'Ver más libros' : 'Volver'}</button></div>`, back); $('[data-home]', box).onclick = back; return; }
+    const several = editionsOf(w).length > 1, did = x => x.k + '|' + x.id;
+    const field = x => {
+      const g = GAPS[x.k], d = draft[did(x)] || {};
+      const c = g.how === 'cover' ? `<div data-cover="${did(x)}"><p class="fnote" data-note hidden></p><div class="fcands" hidden></div><div class="fups left">${d.src ? '<span class="fready">✓ Lista para guardar</span>' : ''}<button type="button" class="btn small" data-search>Buscar portada</button>${uploads('Subir').replace('<div class="fups">', '').replace(/<\/div>$/, '')}</div></div>`
+        : g.how === 'link' ? `<div data-cover="${did(x)}"><div class="fups left">${d.src ? '<span class="fready">✓ Lista para guardar</span>' : ''}${uploads('Subir la mía').replace('<div class="fups">', '').replace(/<\/div>$/, '')}</div></div>`
+        : g.how === 'one' ? `<input class="ftext" name="${g.field}" data-d="${did(x)}" type="${g.type}" placeholder="${g.hint || ''}" aria-label="${g.name}" value="${esc(d.text || '')}"${g.type !== 'date' ? ' inputmode="decimal" autocomplete="off"' : ''}>`
+        : `<div data-many="${did(x)}">${chips(x.k, d.vals || [], 'data-v')}${other(x.k, 'data-o', d.text)}</div>`;
+      return `<div class="ffill"><div class="flab"><span>${g.name}${several && g.on !== 'work' ? `<small> · ${esc(gapEdition(x))}</small>` : ''}</span><button type="button" data-l="${did(x)}" aria-label="Más adelante: ${g.name}" aria-expanded="false">Más adelante…</button></div>${c}</div>`;
+    };
+    const top = $('.fscroll', box)?.scrollTop || 0;
+    frame('Por libro', `${i + 1} de ${l.length}`, `<div class="fbookhead"><a href="#/libro/${w.id}" tabindex="-1" aria-hidden="true">${workCover(w)}</a><div><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}</div><div class="small muted">${mine.length === 1 ? 'Le falta 1 dato' : `Le faltan ${mine.length} datos`}</div></div><button type="button" class="btn small round" data-prev aria-label="Libro anterior"${near(-1) ? '' : ' disabled'}>${ICONS['‹'][0]}</button><button type="button" class="btn small round" data-next aria-label="Libro siguiente"${near(1) ? '' : ' disabled'}>${ICONS['›'][0]}</button></div>
+      <form class="fform"><div class="fscroll">${mine.map(field).join('')}</div><div class="fend2"><small class="muted">Rellena solo lo que quieras.</small><button class="btn primary">Guardar y seguir</button></div></form>`, back);
+    $('.fscroll', box).scrollTop = top;
+    const keep = (k, v) => { draft[k] = { ...draft[k], ...v }; m.dirty = true; };
+    $('[data-prev]', box).onclick = () => goTo(near(-1)); $('[data-next]', box).onclick = () => goTo(near(1));
+    $$('[data-d]', box).forEach(f => f.addEventListener('input', () => keep(f.dataset.d, { text: f.value })));
+    $$('[data-many]', box).forEach(b => {
+      const k = b.dataset.many, multi = GAPS[k.split('|')[0]].multi, text = $('[data-o]', b);
+      const paint = () => $$('[data-v]', b).forEach(c => { const on = (draft[k]?.vals || []).includes(c.dataset.v); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); });
+      b.addEventListener('click', e => { const c = e.target.closest('[data-v]'); if (!c) return; const v = c.dataset.v, had = draft[k]?.vals || [], on = had.includes(v); if (!multi) text.value = ''; keep(k, { vals: on ? had.filter(y => y !== v) : multi ? [...had, v] : [v], ...(multi ? {} : { text: '' }) }); paint(); });
+      text.addEventListener('input', () => { keep(k, { text: text.value, ...(multi ? {} : { vals: [] }) }); paint(); });
+      text.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+    });
+    $$('[data-l]', box).forEach(b => b.onclick = () => later(b, [mine.find(x => did(x) === b.dataset.l)], () => book(id)));
+    $$('[data-cover]', box).forEach(b => {
+      const k = b.dataset.cover, x = mine.find(y => did(y) === k), ready = text => { $('.fready', b)?.remove(); $('.fups', b).insertAdjacentHTML('afterbegin', `<span class="fready">✓ ${text}</span>`); };
+      wireUploads(b, v => { keep(k, { src: { cover: v } }); $('.fbookhead a', box).innerHTML = coverHTML(w.title, v); $$('[data-c]', b).forEach(o => o.setAttribute('aria-pressed', false)); ready('Lista para guardar'); });
+      const s = $('[data-search]', b); if (s) s.onclick = () => { s.hidden = true; $('[data-note]', b).hidden = false; candidates(x, b, c => { keep(k, { src: c }); $('.fbookhead a', box).innerHTML = coverHTML(w.title, c.cover); ready('Lista para guardar'); }); };
+    });
+    $('form', box).onsubmit = async e => {
+      e.preventDefault(); const changes = [], go = e.submitter || $('.fend2 .btn', box), now = turn;
+      for (const x of mine) {
+        const d = draft[did(x)], g = GAPS[x.k]; if (!d) continue;
+        if (d.src) { go.disabled = true; changes.push([x.id, d.src.cover.startsWith('data:') && !d.src.from ? { cover: d.src.cover, coverFrom: '' } : await coverPatch(d.src)]); continue; }
+        if (g.how === 'one') { if (blank(d.text)) continue; const p = gapPatch(x.k, d.text); if (!p) return void (go.disabled = false); changes.push([x.id, p]); }
+        if (g.how === 'many') { const v = uniq([...(d.vals || []), ...typed(x.k, d.text || '')]); if (v.length) changes.push([x.id, gapPatch(x.k, g.multi ? v : v[0])]); }
+      }
+      if (turn !== now) return;
+      const to = near(1) || near(-1);
+      if (!changes.length) return goTo(near(1));
+      const undo = saveGaps(changes), n = changes.length, was = { ...draft }; goTo(to || id);
+      said(`${n} ${n === 1 ? 'dato guardado' : 'datos guardados'} en «${w.title}».`, undo, () => { draft = was; book(id); });
+    };
+  }
+  workId ? book(workId) : home();
+}

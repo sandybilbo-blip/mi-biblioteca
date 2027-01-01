@@ -316,9 +316,9 @@ function libResults() {
   works.sort(by[lib.sort]);
   if (!works.length) return empty('Nada por aquí', 'No hay libros que coincidan.');
   const view = store.get('view', 'gallery');
-  if (view === 'shelf') return `<div class="shelf">${works.map(w => `<a class="book" href="#/libro/${w.id}" title="${esc(w.title)}">${workCover(w)}</a>`).join('')}</div>`;
-  if (view === 'cards') return `<div class="cards">${works.map(detailCard).join('')}</div>`;
-  return grid(works);
+  if (view === 'shelf') return `<div class="shelf">${works.map(w => withDots(w, `<a class="book" href="#/libro/${w.id}" title="${esc(w.title)}">${workCover(w)}</a>`)).join('')}</div>`;
+  if (view === 'cards') return `<div class="cards">${works.map(w => withDots(w, detailCard(w))).join('')}</div>`;
+  return `<div class="grid">${works.map(w => withDots(w, card(w))).join('')}</div>`;
 }
 const select = (key, label, options) => `<select data-lib="${key}" aria-label="${label}" style="width:auto;flex:1;min-width:120px"><option value="">${label}</option>${options.map(o => `<option${lib[key] === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
 const SORTS = [['recent', 'Recientes'], ['title', 'Título A–Z'], ['author', 'Autor A–Z'], ['rating', 'Mejor valorados'], ['saga', 'Por saga']];
@@ -903,8 +903,9 @@ function authorDonut(names, valuesOf) {
   return `${known ? donut(ring, known) + extra : '<p class="muted small">Aún no lo has indicado en ningún autor de este año.</p>'}${none ? `<p class="tiny muted">${known ? `${none} sin indicar. ` : ''}<button type="button" class="linkbtn" data-act="authors-fill" data-id="year">Completar datos</button></p>` : ''}`;
 }
 const PAGE_RANGES = [['Menos de 200', 1, 199], ['200 – 299', 200, 299], ['300 – 399', 300, 399], ['400 – 499', 400, 499], ['500 o más', 500, 1e9]];
-const KINDS = ['Manga', 'Manhwa', 'Manhua', 'Novela gráfica'];
-const readingKind = w => { const mine = (w.genres || []).map(norm); return KINDS.find(k => mine.includes(norm(k))) || 'Libro'; };
+/* Manga, manhwa, manhua y novela gráfica cuentan juntos como «Manga». */
+const KINDS = ['manga', 'manhwa', 'manhua', 'novela grafica'];
+const readingKind = w => (w.genres || []).some(g => KINDS.includes(norm(g))) ? 'Manga' : 'Libro';
 function pageDonut(done) {
   const books = done.map(r => ({ w: DB.get(r.workId), pages: num((DB.get(r.editionId) || r.snapshot)?.pages) }));
   const parts = PAGE_RANGES.map(([name, a, b]) => [name, books.filter(x => x.pages >= a && x.pages <= b).map(x => x.w)]).filter(x => x[1].length);
@@ -1056,7 +1057,7 @@ function settingsView() {
   <div class="panel"><h3>Copias de seguridad</h3><p class="small muted">${c ? 'Aunque sincronices, guarda una copia de vez en cuando.' : 'Tus libros se guardan solo en este navegador. Guarda una copia a menudo.'}</p><div class="row">${btn('export', '⬇ Guardar copia', '', 'primary')}<label class="btn">⬆ Importar copia (también de la 0.5)<input type="file" accept=".json,application/json" data-import hidden></label></div></div>
   <div class="panel"><h3>Sincronización móvil ↔ ordenador</h3>${c ? `<p class="small">Conectada como <b>${esc(c.email)}</b></p><p class="small muted" id="syncStatus">${esc(Sync.status)}</p><div class="row">${btn('sync-now', 'Sincronizar ahora', '', 'primary')}${btn('sync-out', 'Desconectar')}</div>` : `<p class="small muted">Opcional y gratuita con tu propia cuenta de Supabase. Sigue los pasos del archivo README.</p><form id="syncForm" class="form"><label class="full">Project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co"></label><label class="full">Clave pública (publishable o anon)<input name="key" required></label><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><div class="full"><button class="btn primary">Conectar</button></div></form>`}</div>
   ${drivePanel()}
-  <p class="tiny muted">Mi biblioteca · versión 11.33</p>
+  <p class="tiny muted">Mi biblioteca · versión 11.34</p>
   <div class="panel"><h3>Espacio</h3>${spaceHTML()}</div>
   <div class="panel"><h3>Orden de las pantallas</h3><p class="small muted">Sube, baja u oculta las secciones.</p><div class="row">${btn('organize', 'Organizar Inicio', 'home')}${btn('organize', 'Organizar Perfil', 'profile')}</div></div>
   <div class="panel"><h3>Nombres y etiquetas</h3><p class="small muted">Cambia un nombre, une dos iguales o bórralos en todos los libros a la vez.</p><div class="row">${[...Object.entries(TAXO), ...Object.entries(EDTAXO)].map(([k, [t]]) => btn('manage', t, k)).join('')}</div></div>
@@ -1215,28 +1216,26 @@ const collabEdition = c => { const e = DB.get(c.editionId); return e?.language |
 const collabMeta = c => [c.collabFrom && esc(c.collabFrom), esc(collabEdition(c)), c.bought && 'Recibido el ' + fdate(c.bought)].filter(Boolean).join(' · ');
 const collabCopies = () => DB.all('copy').filter(c => c.collab && DB.get(c.workId));
 /* Pestaña Colabs: menú por estado de la colaboración; en las pendientes, un grupo por lo que toca hacer. */
-const collabUI = { tab: 'Pendientes', late: false, from: '', menu: '' };
+const collabUI = { tab: 'Pendientes', late: false, from: '' };
 const collabTab = c => ({ Completada: 'Completadas', Cancelada: 'Canceladas' })[collabState(c)] || 'Pendientes';
 function collabCard(c) {
-  const w = DB.get(c.workId), e = DB.get(c.editionId), state = collabState(c), more = collabUI.menu === c.id;
+  const w = DB.get(c.workId), e = DB.get(c.editionId), state = collabState(c);
   const act = (name, text, cls = '') => btn(name, text, c.id, 'small ' + cls), site = (key, text) => `<button type="button" class="btn small${c[key] ? ' on' : ''}" data-act="collab-site" data-id="${c.id}" data-v="${key}" aria-pressed="${!!c[key]}">${c[key] ? '✓ ' : ''}${text}</button>`;
   const sites = site('collabIg', 'Instagram') + site('collabBlog', 'Blog') + (c.collabDone ? '' : act('collab-done', 'Otro sitio'));
   let body = '', actions = '';
   if (state === 'Completada') {
     const where = [c.collabIg && 'Instagram', c.collabBlog && 'Blog', c.collabDone && (c.collabWhere || 'otro sitio')].filter(Boolean);
     body = `<div class="cok">✓ Publicada en ${esc(where.length > 1 ? where.slice(0, -1).join(', ') + ' y ' + where[where.length - 1] : where[0])}</div>`;
-    if (more) actions = sites + act('collab-undo', 'Volver a pendientes');
   } else if (state === 'Cancelada') {
     const auto = collabAuto(c);
     if (auto) body = `<div class="cmeta">Cancelada porque el libro está ${auto}.</div>`; else actions = act('collab-cancel', 'Recuperar');
   } else {
     const r = readingsOf(w).filter(x => x.status === 'Leyendo' || x.status === 'En pausa').pop();
     if (state === 'Leyendo' && r) body = `<div class="bar"><i style="width:${percent(r)}%"></i></div><div class="cmeta">${r.status === 'En pausa' ? 'En pausa · ' : ''}${progressText(r)}</div>`;
-    if (state === 'Falta reseña' && !more) body = '<div class="cmeta">¿Dónde la has publicado?</div>';
-    actions = more ? act('collab-done', 'Marcar como completada') + act('collab-cancel', 'Cancelar colaboración')
-      : state === 'Falta reseña' ? sites : state === 'Leyendo' ? btn('session', '＋ Sesión', w.id, 'small primary') : act('collab-read', 'Empezar a leer', 'primary');
+    if (state === 'Falta reseña') body = '<div class="cmeta">¿Dónde la has publicado?</div>';
+    actions = state === 'Falta reseña' ? sites : state === 'Leyendo' ? btn('session', '＋ Sesión', w.id, 'small primary') : act('collab-read', 'Empezar a leer', 'primary');
   }
-  return `<div class="ccol"><a href="#/libro/${w.id}" class="ccolcover" tabindex="-1" aria-hidden="true">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</a><div class="ccolbody"><div class="ccoltop"><a href="#/libro/${w.id}">${esc(w.title)}</a>${state === 'Cancelada' ? '' : `<button type="button" class="cdots" data-act="collab-more" data-id="${c.id}" aria-expanded="${more}" aria-label="Más opciones de ${esc(w.title)}">⋯</button>`}</div>
+  return `<div class="ccol"><a href="#/libro/${w.id}" class="ccolcover" tabindex="-1" aria-hidden="true">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</a><div class="ccolbody"><div class="ccoltop"><a href="#/libro/${w.id}">${esc(w.title)}</a><button type="button" class="cdots" data-act="collab-more" data-id="${c.id}" aria-expanded="false" aria-haspopup="menu" aria-label="Más opciones de ${esc(w.title)}">⋯</button></div>
   <div class="cmeta">${[esc(c.collabFrom || ''), esc(collabEdition(c))].filter(Boolean).join(' · ')}${c.bought ? `<div>Recibido el ${fdate(c.bought)}</div>` : ''}</div>${lateBadge(c) ? `<div>${lateBadge(c)}</div>` : ''}${body}${actions ? `<div class="cacts">${actions}</div>` : ''}</div></div>`;
 }
 V.colaboraciones = () => {

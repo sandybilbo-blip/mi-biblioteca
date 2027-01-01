@@ -1334,7 +1334,7 @@ function editGoal(g, base) {
     ['per', 'Libros por cada casilla', 'number']
   ];
   const values = { metric: 'books', per: 1, ...from, type_: type, start, end, g_genres: itemsOf('genres'), g_tags: itemsOf('tags'), g_settings: itemsOf('settings') };
-  const m = formModal(g ? 'Editar reto' : base ? 'Repetir reto' : 'Nuevo reto', fields, values, v => {
+  const m = formModal(g ? 'Editar reto' : base?.name ? 'Repetir reto' : 'Nuevo reto', fields, values, v => {
     if (!v.start || !v.end || v.end < v.start) { toast('Revisa las fechas de inicio y fin.'); return false; }
     const items = CHALLENGE_KINDS.flatMap(([k]) => list(v['g_' + k]).map(value => ({ kind: k, value })));
     if (v.type_ === 'count' && !num(v.target)) { toast('Indica la meta.'); return false; }
