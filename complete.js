@@ -66,7 +66,7 @@ function collabMenu(id, el) {
     goalItem(c.workId, r.left, r.bottom + 6)
   ]);
 }
-/* En Biblioteca: «⋯» al pasar el cursor; en el móvil, dejar el dedo pulsado. */
+/* En Biblioteca: «⋯» al pasar el cursor o clic derecho; en el móvil, dejar el dedo pulsado. */
 const withDots = (w, html) => `<div class="bwrap" data-w="${w.id}">${html}<button type="button" class="bdots" data-act="book-more" data-id="${w.id}" aria-expanded="false" aria-haspopup="menu" aria-label="Opciones de ${esc(w.title)}">⋯</button></div>`;
 (() => {
   let timer, opened = false, touch = 0;
@@ -78,7 +78,9 @@ const withDots = (w, html) => `<div class="bwrap" data-w="${w.id}">${html}<butto
   }, { passive: true });
   for (const t of ['touchmove', 'touchcancel']) document.addEventListener(t, () => clearTimeout(timer), { passive: true });
   document.addEventListener('touchend', () => { clearTimeout(timer); if (opened) setTimeout(() => opened = false, 350); }, { passive: true });
-  document.addEventListener('contextmenu', e => { const box = e.target.closest?.('.bwrap'); if (!box || Date.now() - touch > 2500) return; e.preventDefault(); open(box, e.clientX, e.clientY); });
+  document.addEventListener('contextmenu', e => { const box = e.target.closest?.('.bwrap'); if (!box) return;
+    if (Date.now() - touch > 2500) { if (e.button === 2) { e.preventDefault(); bookMenu(box.dataset.w, e.clientX, e.clientY); } return; }
+    e.preventDefault(); open(box, e.clientX, e.clientY); });
   // Al levantar el dedo no se abre la ficha.
   document.addEventListener('click', e => { if (opened && e.target.closest?.('.bwrap')) { e.preventDefault(); e.stopPropagation(); } }, true);
 })();
@@ -121,9 +123,9 @@ const GAPS = {
   isbn: { name: 'ISBN', on: 'edition', how: 'one', type: 'text', mode: 'text', field: 'isbn', hint: 'Con o sin guiones', icon: 'M4 6v12M7 6v12M10 6v12M14 6v12M17 6v12M20 6v12', test: e => blank(e.isbn) },
   genre: { name: 'Géneros', on: 'work', how: 'many', field: 'genres', multi: true, icon: 'M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z', test: w => !(w.genres || []).length },
   bind: { name: 'Encuadernación', sub: 'Físicos en propiedad', on: 'edition', how: 'many', field: 'binding', base: ['Tapa blanda', 'Tapa dura', 'Bolsillo'], icon: 'M6 4h12v16H6zM9 4v16', test: e => !isDigital(e) && blank(e.binding) && ownsEdition(e) },
-  plat: { name: 'Plataforma', sub: 'Ebooks y audiolibros en propiedad', on: 'copy', how: 'many', field: 'platform', base: ['Kindle', 'Kobo', 'Google Play Libros', 'Apple Books', 'Audible', 'Storytel'], icon: 'M7 3h10v18H7zM11 18h2', test: (c, e) => isOwn(c) && isDigital(e) && blank(c.platform) },
-  price: { name: 'Precio', sub: 'En propiedad', on: 'copy', how: 'one', type: 'text', field: 'price', hint: 'En euros: 18,90', icon: 'M17 7a6 6 0 1 0 0 10M5 10.5h8M5 13.5h8', test: (c, e) => isOwn(c) && blank(c.price) && !(c.collab && !isDigital(e)) },
-  shop: { name: 'Lugar de compra', sub: 'En propiedad', on: 'copy', how: 'many', field: 'shop', icon: 'M4 9l2-5h12l2 5M5 9v11h14V9M4 9h16M10 20v-6h4v6', test: (c, e) => isOwn(c) && blank(c.shop) && !(c.collab && !isDigital(e)) },
+  plat: { name: 'Plataforma', sub: 'Ebooks y audiolibros en propiedad', on: 'copy', how: 'many', field: 'platform', base: ['Kindle', 'Kobo', 'Google Play Libros', 'Apple Books', 'Audible', 'Storytel'], icon: 'M7 3h10v18H7zM11 18h2', test: (c, e) => isOwn(c) && isDigital(e) && blank(c.platform) && !c.collab },
+  price: { name: 'Precio', sub: 'En propiedad', on: 'copy', how: 'one', type: 'text', field: 'price', hint: 'En euros: 18,90', icon: 'M17 7a6 6 0 1 0 0 10M5 10.5h8M5 13.5h8', test: c => isOwn(c) && blank(c.price) && !c.collab },
+  shop: { name: 'Lugar de compra', sub: 'En propiedad', on: 'copy', how: 'many', field: 'shop', icon: 'M4 9l2-5h12l2 5M5 9v11h14V9M4 9h16M10 20v-6h4v6', test: c => isOwn(c) && blank(c.shop) && !c.collab },
   buy: { name: 'Fecha de compra', sub: 'En propiedad', on: 'copy', how: 'one', type: 'date', field: 'bought', icon: 'M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0', test: c => isOwn(c) && blank(c.bought) },
   trope: { name: 'Tropes', sub: 'Solo libros leídos', on: 'work', how: 'many', field: 'tags', multi: true, icon: 'M4 12V5h7l9 9-7 7zM8 9h.1', test: w => !(w.tags || []).length && wasRead(w) },
   set: { name: 'Ambientación', sub: 'Solo libros leídos', on: 'work', how: 'many', field: 'settings', icon: 'M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.500-6 10-6 10zM12 11h.1', test: w => !(w.settings || []).length && wasRead(w) }
@@ -215,7 +217,7 @@ function completeData(workId) {
   const gaps = () => DB.all('work').flatMap(w => gapsOf(w));
   const byKey = k => gaps().filter(x => x.k === k).sort(order);
   const books = () => DB.all('work').map(w => ({ w, n: gapsOf(w) })).filter(x => x.n.length).sort((a, b) => b.n.length - a.n.length || a.w.title.localeCompare(b.w.title, 'es'));
-  const coverFor = x => coverHTML(x.w.title, coverOf(x.e) || coverOf(mainEdition(x.w)));
+  const coverFor = x => editionCover(x.w, x.e);
   const frame = (title, sub, html, back) => {
     turn++; onImage = null; m.dirty = false;
     box.innerHTML = `<div class="fhead2">${back ? `<button type="button" class="btn small round" data-back aria-label="Volver">${ICONS['‹'][0]}</button>` : ''}<h3>${esc(title)}</h3><button type="button" class="btn small round" data-close aria-label="Cerrar">${ICONS['✕'][0]}</button></div>${sub ? `<p class="fsub">${esc(sub)}</p>` : ''}${html}`;
@@ -325,9 +327,9 @@ function completeData(workId) {
   };
   /* Portadas de otras ediciones del libro. Para sustituir un enlace solo valen las imágenes guardadas. */
   const reusable = x => otherCovers(x.w, x.e).filter(o => x.k === 'cover' || (o.src.startsWith('data:') && !(x.k === 'low' && isSmall(DB.get(o.id))))).map(o => ({ cover: o.src, from: o.id, source: o.text }));
-  function drawCovers(root, l, choose, on = '') {
+  function drawCovers(root, l, choose, on, x) {
     const row = $('.fcands', root);
-    row.innerHTML = l.map((c, i) => `<button type="button" data-c="${i}" aria-pressed="${c.cover === on}">${coverHTML('', c.cover)}<small>${esc(c.source || '')}</small></button>`).join(''); row.hidden = !l.length;
+    row.innerHTML = l.map((c, i) => `<button type="button" data-c="${i}" aria-pressed="${c.cover === on}">${coverHTML('', c.cover, '', isAudio(x.e))}<small>${esc(c.source || '')}</small></button>`).join(''); row.hidden = !l.length;
     $$('[data-c]', row).forEach(b => b.onclick = () => { $$('[data-c]', row).forEach(o => o.setAttribute('aria-pressed', o === b)); choose(l[b.dataset.c]); });
   }
   /* Medidas de la portada que ya tiene. */
@@ -338,12 +340,12 @@ function completeData(workId) {
   /* Las de otras ediciones y las de los catálogos. */
   async function candidates(x, root, choose, on = () => '') {
     const mine = turn, own = reusable(x), note = $('[data-note]', root);
-    drawCovers(root, own, choose, on()); note.hidden = false; note.textContent = 'Buscando portadas…';
+    drawCovers(root, own, choose, on(), x); note.hidden = false; note.textContent = 'Buscando portadas…';
     let found = [], poor = 0, failed = false; try { ({ found, poor } = await findCovers(x.e, x.w)); } catch { failed = true; }
     // Si ya hay portada, solo se ofrecen las que la mejoran.
     const now0 = x.k === 'cover' ? null : await imageSize(x.e.cover); if (now0) { const n = found.length; found = found.filter(f => f.cover !== x.e.cover && f.size.w > now0.w * 1.1); poor += n - found.length; }
     if (turn !== mine || !m.isConnected) return;
-    const l = [...own, ...found], now = on() || $('.fcands [aria-pressed=true] img', root)?.getAttribute('src') || ''; drawCovers(root, l, choose, now);
+    const l = [...own, ...found], now = on() || $('.fcands [aria-pressed=true] img', root)?.getAttribute('src') || ''; drawCovers(root, l, choose, now, x);
     note.textContent = found.length ? 'He encontrado estas. Toca la buena:' : failed ? 'No he podido buscar: comprueba la conexión.' : x.k !== 'cover' && poor ? (goodCover(x.e.cover, now0) ? 'No hay ninguna mejor que la que tienes.' : 'No hay ninguna mejor. Lo suyo es que subas la tuya.') : poor ? 'Solo hay portadas de mala calidad. Mejor sube la tuya.' : own.length ? 'No he encontrado más. Puedes usar la de otra edición:' : 'No he encontrado ninguna portada para este libro.';
   }
   /* Lo que el catálogo sabe y a esta edición le falta. Solo si coincide el ISBN: otra edición tendría otros datos. */
@@ -369,7 +371,7 @@ function completeData(workId) {
       wireUploads(box, v => save({ cover: v, coverFrom: '' }, 'Portada guardada.'));
       if (k !== 'cover') nowLine(x, $('[data-now]', box));
       candidates(x, box, c => {
-        pick = c; $('.fnow', box).innerHTML = coverHTML(x.w.title, c.cover); $('[data-ok]', box).disabled = false;
+        pick = c; $('.fnow', box).innerHTML = coverHTML(x.w.title, c.cover, '', isAudio(x.e)); $('[data-ok]', box).disabled = false;
         const p = extrasOf(c, r), also = $('.falso', box); also.hidden = !Object.keys(p).length; $('span', also).textContent = `Rellenar también lo que le falta: ${extrasText(p)}.`;
       });
       return;
@@ -390,7 +392,7 @@ function completeData(workId) {
     at = id; const w = DB.get(id), l = books(), i = l.findIndex(x => x.w.id === id), back = workId ? () => { workId = ''; mode = 'book'; home(); } : home;
     if (!w) return home();
     const mine = gapsOf(w), near = n => l[i + n]?.w.id, goTo = to => { draft = {}; to ? book(to) : home(); };
-    if (!mine.length) { frame(w.title, '', `${fine('¡Ficha completa!')}<div class="fbtns"><button type="button" class="btn primary" data-home>${l.length ? 'Ver más libros' : 'Volver'}</button></div>`, back); $('[data-home]', box).onclick = back; return; }
+    if (!mine.length) { frame(w.title, '', `${fine(gapsOf(w, true).length ? 'Nada pendiente en este libro' : '¡Ficha completa!')}<div class="fbtns"><button type="button" class="btn primary" data-home>${l.length ? 'Ver más libros' : 'Volver'}</button></div>`, back); $('[data-home]', box).onclick = back; return; }
     const several = editionsOf(w).length > 1, did = x => x.k + '|' + x.id, isCover = x => ['cover', 'link', 'low'].includes(GAPS[x.k].how), covers = mine.filter(isCover);
     /* Dos ediciones con el mismo idioma y formato se distinguen por la editorial o el año. */
     const edName = x => { const t = gapEdition(x), twins = editionsOf(w).filter(e => gapEdition({ e }) === t); return twins.length < 2 ? t : `${t} · ${[x.e.publisher, x.e.year].filter(Boolean).join(', ') || 'n.º ' + (twins.findIndex(e => e.id === x.e.id) + 1)}`; };
@@ -404,7 +406,7 @@ function completeData(workId) {
       return `<div class="ffill"><div class="flab"><span>${gapName(x)}${several && g.on !== 'work' ? `<small> · ${esc(edName(x))}</small>` : ''}</span><button type="button" data-l="${did(x)}" aria-label="Más adelante: ${gapName(x)}" aria-expanded="false">Más adelante…</button></div>${c}</div>`;
     };
     const top = $('.fscroll', box)?.scrollTop || 0;
-    frame('Por libro', `${i + 1} de ${l.length}`, `<div class="fbookhead"><a href="#/libro/${w.id}" tabindex="-1" aria-hidden="true">${workCover(w)}</a><div><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}</div>${sagaLine(w)}<div class="small muted">${mine.length === 1 ? 'Le falta 1 dato' : `Le faltan ${mine.length} datos`}</div></div><button type="button" class="btn small round" data-prev aria-label="Libro anterior"${near(-1) ? '' : ' disabled'}>${ICONS['‹'][0]}</button><button type="button" class="btn small round" data-next aria-label="Libro siguiente"${near(1) ? '' : ' disabled'}>${ICONS['›'][0]}</button></div>
+    frame('Por libro', `${i + 1} de ${l.length}`, `<div class="fbookhead"><a href="#/libro/${w.id}" tabindex="-1" aria-hidden="true">${workCover(w)}</a><div><h4>${esc(w.title)}</h4><div class="small muted">${esc(authorsText(w))}</div>${sagaLine(w)}<div class="small muted">${mine.length === 1 ? 'Le falta 1 dato' : `Le faltan ${mine.length} datos`}</div><button type="button" class="linkbtn" data-never>No preguntar más por este libro</button></div><button type="button" class="btn small round" data-prev aria-label="Libro anterior"${near(-1) ? '' : ' disabled'}>${ICONS['‹'][0]}</button><button type="button" class="btn small round" data-next aria-label="Libro siguiente"${near(1) ? '' : ' disabled'}>${ICONS['›'][0]}</button></div>
       <form class="fform"><div class="fscroll">${mine.map(field).join('')}</div><div class="fend2"><small class="muted">Rellena solo lo que quieras.</small><button class="btn primary">Guardar y seguir</button></div></form>`, back);
     $('.fscroll', box).scrollTop = top;
     const keep = (k, v) => { draft[k] = { ...draft[k], ...v }; m.dirty = true; };
@@ -418,7 +420,7 @@ function completeData(workId) {
     const paintCovers = () => covers.forEach(x => {
       const k = did(x), b = $(`[data-cover="${k}"]`, box), src = srcOf(k), real = realSrc(k), from = src?.same && covers.find(y => did(y) === src.same), more = src && !src.same ? covers.filter(y => canShare(y, k)) : [];
       $$('.fcands [data-c]', b).forEach(c => c.setAttribute('aria-pressed', !!real && $('img', c)?.getAttribute('src') === real.cover));
-      $('[data-state]', b).innerHTML = real ? `<div class="fchosen">${coverHTML('', real.cover)}<div><b>${from ? `✓ La misma que ${esc(edName(from))}` : '✓ Lista para guardar'}</b><button type="button" class="linkbtn" data-drop>Quitar</button></div></div>${more.length ? `<div class="fsame"><span>Usar también en:</span>${more.map(y => { const on = srcOf(did(y))?.same === k; return `<button type="button" class="chip${on ? ' on' : ''}" data-same="${did(y)}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(edName(y))}</button>`; }).join('')}</div>` : ''}` : '';
+      $('[data-state]', b).innerHTML = real ? `<div class="fchosen">${coverHTML('', real.cover, '', isAudio(x.e))}<div><b>${from ? `✓ La misma que ${esc(edName(from))}` : '✓ Lista para guardar'}</b><button type="button" class="linkbtn" data-drop>Quitar</button></div></div>${more.length ? `<div class="fsame"><span>Usar también en:</span>${more.map(y => { const on = srcOf(did(y))?.same === k; return `<button type="button" class="chip${on ? ' on' : ''}" data-same="${did(y)}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(edName(y))}</button>`; }).join('')}</div>` : ''}` : '';
       const drop = $('[data-drop]', b); if (drop) drop.onclick = () => { covers.forEach(y => { if (srcOf(did(y))?.same === k) keep(did(y), { src: null }); }); keep(k, { src: null }); paintCovers(); };
       $$('[data-same]', b).forEach(c => c.onclick = () => { keep(c.dataset.same, { src: srcOf(c.dataset.same) ? null : { same: k } }); paintCovers(); });
     });
@@ -434,7 +436,7 @@ function completeData(workId) {
     covers.forEach(x => {
       const k = did(x), b = $(`[data-cover="${k}"]`, box), own = reusable(x), note = $('[data-note]', b), choose = c => setCover(k, c);
       wireUploads(b, v => setCover(k, { cover: v }));
-      if (own.length) { note.hidden = false; note.textContent = own.length > 1 ? 'De otras ediciones. Toca una para usarla:' : 'De otra edición. Tócala para usarla:'; drawCovers(b, own, choose); }
+      if (own.length) { note.hidden = false; note.textContent = own.length > 1 ? 'De otras ediciones. Toca una para usarla:' : 'De otra edición. Tócala para usarla:'; drawCovers(b, own, choose, '', x); }
       if (x.k !== 'cover') nowLine(x, $('[data-now]', b));
       const s = $('[data-search]', b); if (s) s.onclick = () => { s.hidden = true; candidates(x, b, choose, () => realSrc(k)?.cover || ''); };
     });
@@ -442,25 +444,32 @@ function completeData(workId) {
     for (const t of ['pointerdown', 'focusin']) $('form', box).addEventListener(t, e => touched = $('[data-cover]', e.target.closest('.ffill') || document.createElement('i'))?.dataset.cover || '');
     onImage = v => { if (touched) setCover(touched, { cover: v }); };
     paintCovers();
-    $('form', box).onsubmit = async e => {
-      e.preventDefault(); picks.forEach(p => p.commit()); let n = 0; const changes = [], go = e.submitter || $('.fend2 .btn', box), now = turn;
+    /* never: lo que se haya rellenado se guarda y el resto no se vuelve a preguntar. */
+    const store = async (go, never) => {
+      picks.forEach(p => p.commit()); let n = 0; const changes = [], filled = [], now = turn, skip = {};
       for (const x of mine) {
         const d = draft[did(x)], g = GAPS[x.k]; if (!d) continue;
         if (isCover(x)) {
-          const src = realSrc(did(x)), same = d.src?.same; if (!src) continue; n++;
+          const src = realSrc(did(x)), same = d.src?.same; if (!src) continue; n++; filled.push(x);
           const from = src.from || (same && covers.find(y => did(y) === same).id);
           if (from) { changes.push(...borrowCover(x.id, from)); continue; }
           go.disabled = true; changes.push([x.id, src.cover.startsWith('data:') ? { cover: src.cover, coverFrom: '' } : await coverPatch(src)]); continue;
         }
-        if (g.how === 'one') { if (blank(d.text)) continue; const p = gapPatch(x.k, d.text); if (!p) return void (go.disabled = false); n++; changes.push([x.id, p]); }
-        if (g.how === 'many' && d.vals?.length) { n++; changes.push([x.id, gapPatch(x.k, g.multi ? d.vals : d.vals[0])]); }
+        if (g.how === 'one') { if (blank(d.text)) continue; const p = gapPatch(x.k, d.text); if (!p) return void (go.disabled = false); n++; filled.push(x); changes.push([x.id, p]); }
+        if (g.how === 'many' && d.vals?.length) { n++; filled.push(x); changes.push([x.id, gapPatch(x.k, g.multi ? d.vals : d.vals[0])]); }
       }
       if (turn !== now) return;
+      if (never) {
+        const done = new Set(filled); for (const x of mine) if (!done.has(x)) (skip[x.id] ||= { ...DB.get(x.id).skip })[x.k] = 'nunca';
+        for (const [k, v] of Object.entries(skip)) changes.push([k, { skip: v }]);
+      }
       const to = near(1) || near(-1);
       if (!changes.length) return goTo(near(1));
       const undo = saveGaps(changes), was = { ...draft }; goTo(to || id);
-      said(`${n} ${n === 1 ? 'dato guardado' : 'datos guardados'} en «${w.title}».`, undo, () => { draft = was; book(id); });
+      said(never ? `No te preguntaré más por «${w.title}».${n ? ' Lo que has rellenado está guardado.' : ''}` : `${n} ${n === 1 ? 'dato guardado' : 'datos guardados'} en «${w.title}».`, undo, () => { draft = was; book(id); });
     };
+    $('form', box).onsubmit = e => { e.preventDefault(); store(e.submitter || $('.fend2 .btn', box)); };
+    $('[data-never]', box).onclick = e => store(e.target, true);
   }
   workId ? book(workId) : home();
 }

@@ -385,7 +385,7 @@ function addBook(preset = {}) {
       if (res.length) $('#status', m).textContent = (best.length ? `${best.length} coincidencia${best.length === 1 ? '' : 's'}. Elige tu edición.` : 'No hay coincidencias exactas; estos se parecen.') + ` (${report})`;
       const add = d => {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'result';
-        b.innerHTML = `${coverHTML(d.title, d.cover)}<span>${esc(d.title)}<small>${esc([d.authors.join(', '), d.publisher, d.year, d.language, d.isbn, d.source].filter(Boolean).join(' · '))}</small></span>`;
+        b.innerHTML = `${coverHTML(d.title, d.cover, '', m.querySelector('[name=format]')?.value === FORMATS[2])}<span>${esc(d.title)}<small>${esc([d.authors.join(', '), d.publisher, d.year, d.language, d.isbn, d.source].filter(Boolean).join(' · '))}</small></span>`;
         b.onclick = () => {
           found = d;
           for (const k of [...(el('existing').value ? [] : ['title']), 'year', 'published', 'pages', 'isbn', 'cover']) m.querySelector(`[name="${k}"]`).value = d[k] || '';
@@ -526,13 +526,13 @@ function editEdition(w, e) {
   });
   coverUpload(m);
   if (!e && source) {
-    askNewCover(m, others.length > 1 ? '' : coverHTML(w.title, coverOf(main)), yes => fresh = yes);
+    askNewCover(m, others.length > 1 ? '' : coverHTML(w.title, coverOf(main), '', isAudio(main)), yes => fresh = yes);
     if (others.length > 1) { const box = $('.keepcover', m); box.innerHTML = '<div></div>'; coverPicks(box.firstChild, others, () => chosen, id => chosen = id || chosen); }
   }
   if (e && others.length) {
     const input = m.querySelector('[name=cover]'), box = document.createElement('div'); box.className = 'full';
     m.querySelector('.coverline').after(box);
-    const draw = coverPicks(box, others, () => chosen, id => chosen = id, () => input.value && { id: '', src: input.value, text: input.value === e.cover ? 'La actual' : 'Nueva' });
+    const draw = coverPicks(box, others, () => chosen, id => chosen = id, () => input.value && { id: '', src: input.value, audio: m.querySelector('[name=format]').value === FORMATS[2], text: input.value === e.cover ? 'La actual' : 'Nueva' });
     input.addEventListener('change', () => { if (input.value) chosen = ''; draw(); });
   }
   const format = m.querySelector('[name=format]');
@@ -555,13 +555,13 @@ function editEdition(w, e) {
 /* Portadas de las otras ediciones del libro, sin repetir imagen. */
 function otherCovers(w, e) {
   const seen = new Set(e?.cover ? [e.cover] : []);
-  return editionsOf(w).filter(x => x.id !== e?.id && x.cover && !seen.has(x.cover) && seen.add(x.cover)).map(x => ({ id: x.id, src: x.cover, text: [x.language, isDigital(x) ? (x.format === FORMATS[2] ? 'Audiolibro' : 'Ebook') : 'Físico'].filter(Boolean).join(' · ') }));
+  return editionsOf(w).filter(x => x.id !== e?.id && x.cover && !seen.has(x.cover) && seen.add(x.cover)).map(x => ({ id: x.id, src: x.cover, audio: isAudio(x), text: [x.language, isDigital(x) ? (x.format === FORMATS[2] ? 'Audiolibro' : 'Ebook') : 'Físico'].filter(Boolean).join(' · ') }));
 }
 /* Fila de miniaturas para elegir una. «own» es la portada propia de la edición, si la tiene. */
 function coverPicks(box, others, get, set, own = () => null) {
   const draw = () => {
     const mine = own(), list = [...(mine ? [mine] : []), ...others];
-    box.innerHTML = `<div class="tiny muted">Portadas de este libro: toca la que quieras usar.</div><div class="cpicks">${list.map(o => `<button type="button" data-id="${esc(o.id)}" class="${get() === o.id ? 'on' : ''}" aria-pressed="${get() === o.id}">${coverHTML('', o.src)}<small>${esc(o.text)}</small></button>`).join('')}</div>`;
+    box.innerHTML = `<div class="tiny muted">Portadas de este libro: toca la que quieras usar.</div><div class="cpicks">${list.map(o => `<button type="button" data-id="${esc(o.id)}" class="${get() === o.id ? 'on' : ''}" aria-pressed="${get() === o.id}">${coverHTML('', o.src, '', o.audio)}<small>${esc(o.text)}</small></button>`).join('')}</div>`;
   };
   box.addEventListener('click', ev => { const b = ev.target.closest('[data-id]'); if (!b) return; set(b.dataset.id && b.dataset.id === get() ? '' : b.dataset.id); draw(); });
   draw(); return draw;
@@ -824,7 +824,7 @@ function celebrate(readingId, { tomes = null, then = null } = {}) {
   const felt = new Set(w.emotions || []);
   const names = () => [...felt].map(x => x.slice(x.indexOf(' ') + 1)).join(' · ');
   const m = modal('¡Libro terminado!', `<p class="done-sub">${esc(w.title)}${partial ? ' · ' + listed.map(n => '#' + showNumber(n)).join(' · ') : ''} · ${esc(authorsText(w))}</p>${facts && !partial ? `<p class="done-facts">${facts}</p>` : ''}
-  <div class="done-cover">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</div>
+  <div class="done-cover">${editionCover(w, e)}</div>
   ${mode ? '' : '<div class="done-mode"><div class="done-label">¿Cómo quieres valorarlo?</div><div class="chips">' + [['work', 'Obra'], ['vols', 'Volúmenes']].map(([v, t]) => `<button type="button" class="chip fchip" data-mode="${v}">${t}</button>`).join('') + '</div></div>'}
   <div class="done-body"${mode ? '' : ' hidden'}><div class="done-rate">${mode ? stars() : ''}</div>
   <div class="done-label">¿Qué has sentido?</div>
@@ -1303,7 +1303,7 @@ function addToLists(w) {
 function pickBooks(col) {
   const items = allCopies().sort((a, b) => a.w.title.localeCompare(b.w.title, 'es')), chosen = new Set(chosenCopies(col));
   const m = modal(`Ejemplares de «${col.name}»`, `<input placeholder="Buscar…" aria-label="Buscar libro"><div id="picks" style="max-height:45vh;overflow:auto;margin:10px 0"></div><p class="tiny muted">Solo aparecen los libros que tienen algún ejemplar registrado.</p><div class="actions"><button class="btn primary" data-save>Guardar</button></div>`);
-  const draw = q => $('#picks', m).innerHTML = items.filter(x => norm(titlesOf(x.w) + ' ' + authorFind(x.w)).includes(norm(q))).map(x => `<label class="pickrow"><input type="checkbox" value="${esc(x.c.id)}"${chosen.has(x.c.id) ? ' checked' : ''}>${coverHTML(x.w.title, x.e.cover)}<span>${esc(x.w.title)}<small>${esc([editionLabel(x.e), x.c.location].filter(Boolean).join(' · '))}</small></span></label>`).join('') || '<p class="muted">No hay ejemplares.</p>';
+  const draw = q => $('#picks', m).innerHTML = items.filter(x => norm(titlesOf(x.w) + ' ' + authorFind(x.w)).includes(norm(q))).map(x => `<label class="pickrow"><input type="checkbox" value="${esc(x.c.id)}"${chosen.has(x.c.id) ? ' checked' : ''}>${coverHTML(x.w.title, x.e.cover, '', isAudio(x.e))}<span>${esc(x.w.title)}<small>${esc([editionLabel(x.e), x.c.location].filter(Boolean).join(' · '))}</small></span></label>`).join('') || '<p class="muted">No hay ejemplares.</p>';
   $('input', m).oninput = e => draw(e.target.value);
   $('#picks', m).onchange = e => e.target.checked ? chosen.add(e.target.value) : chosen.delete(e.target.value);
   $('[data-save]', m).onclick = () => { DB.put({ ...col, copyIds: [...chosen] }); m.close(); App.refresh(); };
@@ -1596,7 +1596,7 @@ function addPreorder(w) {
 /* Ha llegado: pasa a «En propiedad» con la fecha de hoy, que se puede cambiar. */
 function preorderArrived(c) {
   const w = DB.get(c.workId), e = DB.get(c.editionId);
-  const m = modal('¡Ya ha llegado!', `<p class="done-sub">${esc(w.title)} · ${esc(authorsText(w))}</p><div class="done-cover">${coverHTML(w.title, coverOf(e) || coverOf(mainEdition(w)))}</div><form><label>Fecha de adquisición<input type="date" name="bought" value="${today()}"></label><div class="done-btns"><button class="btn primary">Guardar en mi biblioteca</button><button type="button" class="linkbtn" data-close>Todavía no</button></div></form>`);
+  const m = modal('¡Ya ha llegado!', `<p class="done-sub">${esc(w.title)} · ${esc(authorsText(w))}</p><div class="done-cover">${editionCover(w, e)}</div><form><label>Fecha de adquisición<input type="date" name="bought" value="${today()}"></label><div class="done-btns"><button class="btn primary">Guardar en mi biblioteca</button><button type="button" class="linkbtn" data-close>Todavía no</button></div></form>`);
   $('.modal', m).classList.add('arrivemodal');
   $('form', m).addEventListener('submit', ev => {
     ev.preventDefault();

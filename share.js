@@ -73,11 +73,11 @@ const Art = (() => {
     c.restore();
   }
   const gradient = (c, x, y, w, h, [a, b]) => { const g = c.createLinearGradient(x, y, x + w, y + h); g.addColorStop(0, a); g.addColorStop(1, b); return g; };
-  /* book = { w, src, hidden }. Censurado: portada lisa con una flor. */
+  /* book = { w, img, audio, hidden }. Censurado: portada lisa con una flor. */
   function cover(c, book, x, y, w, h, { r = Math.max(2, w / 14), alpha = 1 } = {}) {
     const title = book.w?.title || '';
     // Portada cuadrada (audiolibro): entera y apoyada abajo en su hueco.
-    if (!book.hidden && book.img && Math.abs(book.img.width / book.img.height - 1) < .08 && h > w) { y += h - w; h = w; }
+    if (book.audio && !book.hidden && book.img && Math.abs(book.img.width / book.img.height - 1) < .08 && h > w) { y += h - w; h = w; }
     const tone = TONES[[...title].reduce((a, ch) => a + ch.charCodeAt(0), 0) % TONES.length];
     c.save(); c.globalAlpha = alpha;
     box(c, x, y, w, h, r, gradient(c, x, y, w, h, book.hidden ? ['#c9b8e8', '#e6dafa'] : tone), Math.min(4, w / 24 + .6));
@@ -618,7 +618,7 @@ function shareImage(kind, id) {
   const canvas = $('canvas', m), ctx = canvas.getContext('2d');
   let turn = 0, loaded = new Map();
   const sourceOf = (w, r, e) => coverOf(e || (r && (DB.get(r.editionId) || r.snapshot))) || coverOf(mainEdition(w));
-  state.book = (w, r, e) => ({ w, img: loaded.get(sourceOf(w, r, e)), hidden: hiddenWork(w, state.off) });
+  state.book = (w, r, e) => ({ w, audio: isAudio(e || (r && (DB.get(r.editionId) || r.snapshot)) || mainEdition(w)), img: loaded.get(sourceOf(w, r, e)), hidden: hiddenWork(w, state.off) });
   const paint = () => { ctx.setTransform(4, 0, 0, 4, 0, 0); ctx.clearRect(0, 0, 270, 480); Art.background(ctx); spec.draw(ctx, state); };
   const refresh = async () => {
     const mine = ++turn;
