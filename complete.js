@@ -105,7 +105,9 @@ function savedWidth(e) {
   } catch { /* imagen rara: no se avisa */ }
   widths.set(e, w); return w;
 }
-const SMALL = 200, isSmall = e => { const w = savedWidth(e); return w > 0 && w < SMALL; };
+const SMALL = 300, isSmall = e => { const w = savedWidth(e); return w > 0 && w <= SMALL; };
+/* Google amplía algunas miniaturas hasta 300 px de ancho y salen borrosas: a las suyas se les pide más. */
+const goodCover = (url, size) => !!size && size.h >= 480 && size.w >= (isGoogleCover(url) ? 400 : SMALL);
 /* on: registro donde va el dato (edición, ejemplar u obra). how: cómo se rellena. */
 const GAPS = {
   cover: { name: 'Sin portada', on: 'edition', how: 'cover', icon: 'M5 4h14v16H5zM5 16l5-5 4 4 2-2 3 3M14.5 8.5h.1', test: e => !coverOf(e) },
@@ -180,12 +182,10 @@ async function findCovers(e, w) {
   const isbn = isbnOf(e.isbn || ''), title = e.title || w.title, pick = l => { const seen = new Set(); return l.filter(r => r.cover && !seen.has(r.cover) && seen.add(r.cover)); };
   let found = isbn ? pick((await searchCatalog(isbn)).results).map(r => ({ ...r, exact: true })) : [];
   if (found.length < 3) { const q = `${title} ${w.authors?.[0] || ''}`.trim(); found = [...found, ...pick(rankResults(q, (await searchCatalog(q)).results).best).filter(r => !found.some(f => f.cover === r.cover))]; }
-  // Se mide cada una: fuera las que no existen y primero las de buena calidad.
-  found = (await Promise.all(found.slice(0, 12).map(async r => {
-    let size = await imageSize(r.cover), cover = r.cover; if (!size && isGoogleCover(cover)) size = await imageSize(cover = googleSmall(cover));
-    return size && { ...r, cover, size, source: r.source + (size.w && size.w < SMALL ? ' · pequeña' : '') };
-  }))).filter(Boolean);
-  found = [...found.filter(r => r.size.h >= 400), ...found.filter(r => r.size.h < 400)].slice(0, 8); coverCache.set(key, found); return found;
+  // Se mide cada una y solo se ofrecen las buenas. Apple, primero: es la que mejor se ve.
+  const all = (await Promise.all(found.slice(0, 24).map(async r => ({ ...r, size: await imageSize(r.cover) })))).filter(r => r.size);
+  const rank = r => ['Apple Books', 'Google Books'].indexOf(r.source) + 1 || 3, good = all.filter(r => goodCover(r.cover, r.size)).sort((x, y) => rank(x) - rank(y)).slice(0, 8);
+  const out = { found: good, poor: all.length - good.length }; coverCache.set(key, out); return out;
 }
 /* Si la web lo permite, guarda la imagen; si no, se queda el enlace. */
 async function keepCover(url) {
@@ -330,27 +330,33 @@ function completeData(workId) {
     row.innerHTML = l.map((c, i) => `<button type="button" data-c="${i}" aria-pressed="${c.cover === on}">${coverHTML('', c.cover)}<small>${esc(c.source || '')}</small></button>`).join(''); row.hidden = !l.length;
     $$('[data-c]', row).forEach(b => b.onclick = () => { $$('[data-c]', row).forEach(o => o.setAttribute('aria-pressed', o === b)); choose(l[b.dataset.c]); });
   }
+  /* Medidas de la portada que ya tiene. */
+  const nowLine = async (x, el) => {
+    const s = await imageSize(x.e.cover); if (!el.isConnected) return;
+    el.textContent = (x.k === 'link' ? 'Es un enlace a otra web. ' : '') + (s === null ? 'La imagen ya no existe.' : s.w ? `Ahora: ${s.w} × ${s.h}, ${goodCover(x.e.cover, s) ? 'buena' : 'mala'} calidad.` : ''); el.hidden = !el.textContent;
+  };
   /* Las de otras ediciones y las de los catálogos. */
   async function candidates(x, root, choose, on = () => '') {
     const mine = turn, own = reusable(x), note = $('[data-note]', root);
     drawCovers(root, own, choose, on()); note.hidden = false; note.textContent = 'Buscando portadas…';
-    let found = [], failed = false; try { found = await findCovers(x.e, x.w); } catch { failed = true; }
+    let found = [], poor = 0, failed = false; try { ({ found, poor } = await findCovers(x.e, x.w)); } catch { failed = true; }
+    // Si ya hay portada, solo se ofrecen las que la mejoran.
+    const now0 = x.k === 'cover' ? null : await imageSize(x.e.cover); if (now0) { const n = found.length; found = found.filter(f => f.cover !== x.e.cover && f.size.w > now0.w * 1.1); poor += n - found.length; }
     if (turn !== mine || !m.isConnected) return;
     const l = [...own, ...found], now = on() || $('.fcands [aria-pressed=true] img', root)?.getAttribute('src') || ''; drawCovers(root, l, choose, now);
-    note.textContent = found.length ? 'He encontrado estas. Toca la buena:' : failed ? 'No he podido buscar: comprueba la conexión.' : own.length ? 'No he encontrado más. Puedes usar la de otra edición:' : 'No he encontrado ninguna portada para este libro.';
+    note.textContent = found.length ? 'He encontrado estas. Toca la buena:' : failed ? 'No he podido buscar: comprueba la conexión.' : x.k !== 'cover' && poor ? (goodCover(x.e.cover, now0) ? 'No hay ninguna mejor que la que tienes.' : 'No hay ninguna mejor. Lo suyo es que subas la tuya.') : poor ? 'Solo hay portadas de mala calidad. Mejor sube la tuya.' : own.length ? 'No he encontrado más. Puedes usar la de otra edición:' : 'No he encontrado ninguna portada para este libro.';
   }
   /* Lo que el catálogo sabe y a esta edición le falta. Solo si coincide el ISBN: otra edición tendría otros datos. */
   const extrasOf = (c, e) => !c?.exact ? {} : { ...(c.pages && !num(e.pages) && e.format !== FORMATS[2] ? { pages: String(c.pages) } : {}), ...(c.published && blank(e.published) ? { published: c.published, year: c.published.slice(0, 4) } : {}), ...(c.publisher && blank(e.publisher) ? { publisher: sameName(c.publisher, gapValues('pub').all) } : {}) };
   const extrasText = p => [p.pages && p.pages + ' páginas', p.published && 'publicado el ' + fdate(p.published), p.publisher].filter(Boolean).join(', ');
   const coverPatch = async c => c.from ? { cover: '', coverFrom: c.from } : { cover: await keepCover(c.cover), coverFrom: '' };
   function single(l, g) {
-    const x = l[pos], k = key, r = DB.get(x.id), again = k === 'link' ? reusable(x) : [], side = (o, cls) => `<div class="fside ${cls}">${o ? coverFor(o) : ''}</div>`;
-    const body = k === 'cover' || k === 'low' ? `<p class="fnote" data-note></p><div class="fcands" hidden></div><label class="falso" hidden><input type="checkbox" checked><span></span></label>${uploads('Subir la mía')}`
-      : k === 'link' ? `<p class="fnote">Esta portada es un enlace a otra web. ${again.length ? 'Usa la de otra edición o sube la tuya' : 'Sube la tuya'} para que quede guardada en la app.</p><div class="fcands" hidden></div>${uploads('Subir portada')}`
+    const x = l[pos], k = key, r = DB.get(x.id), side = (o, cls) => `<div class="fside ${cls}">${o ? coverFor(o) : ''}</div>`;
+    const body = ['cover', 'link', 'low'].includes(k) ? `<p class="fnote" data-now hidden></p><p class="fnote" data-note></p><div class="fcands" hidden></div><label class="falso" hidden><input type="checkbox" checked><span></span></label>${uploads('Subir la mía')}`
       : `<label class="ffield">${gapName(x)}<input name="${g.field}" type="${g.type}" placeholder="${g.hint || ''}"${g.type !== 'date' ? ` inputmode="${g.mode || 'decimal'}" autocomplete="off"` : ''}></label>${k === 'date' ? '<label class="ffield">o solo el año, si no sabes el día<input name="year" type="number" inputmode="numeric" placeholder="' + esc(r.year || 'Ej.: 2023') + '"></label>' : ''}`;
     frame(g.name, `${pos + 1} de ${l.length}`, `<form class="fscroll fone"><div class="fstage">${side(l[pos - 1], 'prev')}<div class="fnow">${coverFor(x)}</div>${side(l[pos + 1], 'next')}<button type="button" class="rqarrow prev" aria-label="Libro anterior"${pos ? '' : ' hidden'}>${ICONS['‹'][0]}</button><button type="button" class="rqarrow next" aria-label="Libro siguiente"${pos < l.length - 1 ? '' : ' hidden'}>${ICONS['›'][0]}</button></div>
-      <h4>${esc(x.w.title)}</h4><div class="small muted">${esc(authorsText(x.w))} · ${esc(gapEdition(x))}</div>${sagaLine(x.w)}${body}<div class="fbtns"><button type="button" class="btn" data-later>Más adelante…</button>${k === 'link' && !again.length ? '' : `<button class="btn primary" data-ok${g.how !== 'one' ? ' disabled' : ''}>Guardar y seguir</button>`}</div></form>`, home);
-    const go = n => { pos += n; open(); }, save = (patch, text = 'Guardado.') => { const undo = saveGaps([...(patch.coverFrom ? borrowCover(x.id, patch.coverFrom) : []), [x.id, patch]]); open(); said(text, undo, open); };
+      <h4>${esc(x.w.title)}</h4><div class="small muted">${esc(authorsText(x.w))} · ${esc(gapEdition(x))}</div>${sagaLine(x.w)}${body}<div class="fbtns"><button type="button" class="btn" data-later>Más adelante…</button><button class="btn primary" data-ok${g.how !== 'one' ? ' disabled' : ''}>Guardar y seguir</button></div></form>`, home);
+    const go = n => { pos += n; open(); }, save = (patch, text = 'Guardado.') => { if (k === 'link' && patch.cover?.startsWith('http')) { pos++; text = 'Portada cambiada. Sigue siendo un enlace: esa web no deja guardarla.'; } const undo = saveGaps([...(patch.coverFrom ? borrowCover(x.id, patch.coverFrom) : []), [x.id, patch]]); open(); said(text, undo, open); };
     $('.rqarrow.prev', box).onclick = () => go(-1); $('.rqarrow.next', box).onclick = () => go(1);
     $('[data-later]', box).onclick = e => later(e.target, [x], open);
     const form = $('form', box);
@@ -361,8 +367,8 @@ function completeData(workId) {
         if (turn === now) save(patch, Object.keys(more).length ? 'Portada y datos guardados.' : 'Portada guardada.');
       };
       wireUploads(box, v => save({ cover: v, coverFrom: '' }, 'Portada guardada.'));
-      if (k === 'link') drawCovers(box, again, c => { pick = c; $('.fnow', box).innerHTML = coverHTML(x.w.title, c.cover); $('[data-ok]', box).disabled = false; });
-      if (k !== 'link') candidates(x, box, c => {
+      if (k !== 'cover') nowLine(x, $('[data-now]', box));
+      candidates(x, box, c => {
         pick = c; $('.fnow', box).innerHTML = coverHTML(x.w.title, c.cover); $('[data-ok]', box).disabled = false;
         const p = extrasOf(c, r), also = $('.falso', box); also.hidden = !Object.keys(p).length; $('span', also).textContent = `Rellenar también lo que le falta: ${extrasText(p)}.`;
       });
@@ -392,7 +398,7 @@ function completeData(workId) {
     for (const x of covers) { const from = draft[did(x)]?.src?.same; if (from && !covers.some(y => did(y) === from)) draft[did(x)] = { src: draft[from]?.src }; }
     const field = x => {
       const g = GAPS[x.k], d = draft[did(x)] || {};
-      const c = isCover(x) ? `<div data-cover="${did(x)}"><p class="fnote" data-note hidden></p><div class="fcands" hidden></div>${uploads('Subir', x.k !== 'link').replace('"fups"', '"fups left"')}<div data-state></div></div>`
+      const c = isCover(x) ? `<div data-cover="${did(x)}"><p class="fnote" data-now hidden></p><p class="fnote" data-note hidden></p><div class="fcands" hidden></div>${uploads('Subir', true).replace('"fups"', '"fups left"')}<div data-state></div></div>`
         : g.how === 'one' ? `<input class="ftext" name="${g.field}" data-d="${did(x)}" type="${g.type}" placeholder="${g.hint || ''}" aria-label="${gapName(x)}" value="${esc(d.text || '')}"${g.type !== 'date' ? ` inputmode="${g.mode || 'decimal'}" autocomplete="off"` : ''}>`
         : `<div data-many="${did(x)}">${valuesHTML(x.k, d.vals || [], d.text)}</div>`;
       return `<div class="ffill"><div class="flab"><span>${gapName(x)}${several && g.on !== 'work' ? `<small> · ${esc(edName(x))}</small>` : ''}</span><button type="button" data-l="${did(x)}" aria-label="Más adelante: ${gapName(x)}" aria-expanded="false">Más adelante…</button></div>${c}</div>`;
@@ -429,6 +435,7 @@ function completeData(workId) {
       const k = did(x), b = $(`[data-cover="${k}"]`, box), own = reusable(x), note = $('[data-note]', b), choose = c => setCover(k, c);
       wireUploads(b, v => setCover(k, { cover: v }));
       if (own.length) { note.hidden = false; note.textContent = own.length > 1 ? 'De otras ediciones. Toca una para usarla:' : 'De otra edición. Tócala para usarla:'; drawCovers(b, own, choose); }
+      if (x.k !== 'cover') nowLine(x, $('[data-now]', b));
       const s = $('[data-search]', b); if (s) s.onclick = () => { s.hidden = true; candidates(x, b, choose, () => realSrc(k)?.cover || ''); };
     });
     // Ctrl+V solo pone una portada si lo último que se ha tocado es su casilla.
