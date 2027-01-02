@@ -11,6 +11,14 @@ async function getJSON(url, opts) {
 const LANG = { spa: 'Español', es: 'Español', eng: 'Inglés', en: 'Inglés', fre: 'Francés', fr: 'Francés', ger: 'Alemán', de: 'Alemán', ita: 'Italiano', it: 'Italiano', cat: 'Catalán', ca: 'Catalán', baq: 'Euskera', eu: 'Euskera', glg: 'Gallego', gl: 'Gallego', por: 'Portugués', pt: 'Portugués', jpn: 'Japonés', ja: 'Japonés' };
 const lang = c => LANG[c] || c || '';
 const olCover = id => id && id > 0 ? `https://covers.openlibrary.org/b/id/${id}-L.jpg` : '';
+/* Google da por defecto una miniatura de 128 px con la esquina doblada: se pide la grande y sin adorno. */
+const isGoogleCover = u => /^https?:\/\/books\.google\.[a-z.]+\/books\/content\?/i.test(u || '');
+const googleCover = u => isGoogleCover(u) ? u.replace(/^http:/i, 'https:').replace(/&(edge|fife)=[^&]*/g, '') + '&fife=w600-h900' : (u || '').replace(/^http:/i, 'https:');
+const googleSmall = u => u.replace(/&fife=[^&]*/, '');
+/* Tamaño real de una imagen: null si no existe, 0 si tarda demasiado. */
+const imageSize = url => new Promise(ok => { const i = new Image(), t = setTimeout(() => ok({ w: 0, h: 0 }), 7000), end = v => { clearTimeout(t); ok(v); }; i.onload = () => end({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => end(null); i.src = url; });
+/* Las portadas de Google guardadas como enlace pasan a la versión grande. */
+function fixCovers() { DB.write(DB.all('edition').filter(e => isGoogleCover(e.cover) && googleCover(e.cover) !== e.cover).map(e => DB.stamp({ ...e, cover: googleCover(e.cover) }))); }
 const isbnOf = q => { const s = q.replace(/[\s-]/g, '').toUpperCase(); return /^(\d{9}[\dX]|97[89]\d{10})$/.test(s) ? s : ''; };
 
 async function googleSearch(q) {
@@ -18,7 +26,7 @@ async function googleSearch(q) {
   const j = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=20&country=ES${key ? '&key=' + encodeURIComponent(key) : ''}`);
   return (j.items || []).map(x => {
     const v = x.volumeInfo || {}, ids = v.industryIdentifiers || [];
-    return { title: v.title, authors: v.authors || [], publisher: v.publisher || '', year: (v.publishedDate || '').slice(0, 4), published: fullDate(v.publishedDate), pages: v.pageCount || '', isbn: (ids.find(i => i.type === 'ISBN_13') || ids.find(i => i.type === 'ISBN_10') || {}).identifier || '', language: lang(v.language), synopsis: v.description || '', cover: (v.imageLinks?.thumbnail || '').replace('http:', 'https:') };
+    return { title: v.title, authors: v.authors || [], publisher: v.publisher || '', year: (v.publishedDate || '').slice(0, 4), published: fullDate(v.publishedDate), pages: v.pageCount || '', isbn: (ids.find(i => i.type === 'ISBN_13') || ids.find(i => i.type === 'ISBN_10') || {}).identifier || '', language: lang(v.language), synopsis: v.description || '', cover: googleCover(v.imageLinks?.thumbnail) };
   });
 }
 async function olSearch(q) {
@@ -210,7 +218,7 @@ const Sync = {
       }
       this.cfg = { ...this.cfg, since };
       this.status = 'Sincronizado a las ' + new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-      if (changed) { fillRatings(); fillDates(); fixPages(); migrateCollab(); }
+      if (changed) { fillRatings(); fillDates(); fixPages(); fixCovers(); migrateCollab(); }
       if (changed && !document.activeElement?.matches('#view input, #view textarea, #view select')) App.refresh();
     } catch (e) {
       this.status = e.status === 400 ? 'La sesión ha caducado: desconecta y vuelve a entrar.' : 'Sin sincronizar (se reintentará). ¿Está pausado el proyecto de Supabase o no hay conexión?';

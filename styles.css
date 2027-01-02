@@ -1103,3 +1103,4 @@ body:has(.modal.fill) .toast{left:auto;right:24px;bottom:24px;transform:none}
 .fadd{margin-top:9px}.fadd .picked{display:none}.fadd .pickbox{border-color:var(--line)}.ftray .fadd{display:flex;flex-direction:column-reverse}.ftray .droplist{margin:0 0 4px}.ftray .droplist .options{max-height:150px}
 .fchosen{display:flex;gap:11px;align-items:center;margin-top:11px;font-size:13.5px}.fchosen .cover{width:44px;flex:none;font-size:8px;padding:3px;border-radius:5px}.fchosen b{display:block;color:var(--purple-d)}.fchosen .linkbtn{font-size:12.5px;padding:2px 0}
 .fsame{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-top:10px;font-size:13px;color:var(--muted)}.fsame .chip.on{background:var(--purple);border-color:var(--purple);color:#fff}
+.fcands{align-items:flex-start}

@@ -10,9 +10,11 @@ const ICONS = {
   '›': [svg('<path d="M9.5 6l6 6-6 6"/>'), 'Siguiente'],
   '✕': [svg('<path d="M6 6l12 12M18 6L6 18"/>'), 'Cerrar']
 };
+/* Si Google no tiene la portada grande, se prueba con la pequeña. */
+const coverFail = img => { const s = img.getAttribute('src'); if (isGoogleCover(s) && s.includes('&fife=')) img.src = googleSmall(s); else img.remove(); };
 function coverHTML(title, src, extra = '') {
   const p = PALETTES[[...String(title || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTES.length];
-  return `<div class="cover" style="background:linear-gradient(145deg,${p[0]},${p[1]})"><span>${esc(title)}</span>${safeSrc(src) ? `<img src="${esc(src)}" alt="Portada de ${esc(title)}" loading="lazy" onload="if (Math.abs(this.naturalWidth / this.naturalHeight - 1) < .08) this.parentNode.classList.add('square')" onerror="this.remove()">` : ''}${extra}</div>`;
+  return `<div class="cover" style="background:linear-gradient(145deg,${p[0]},${p[1]})"><span>${esc(title)}</span>${safeSrc(src) ? `<img src="${esc(src)}" alt="Portada de ${esc(title)}" loading="lazy" onload="if (Math.abs(this.naturalWidth / this.naturalHeight - 1) < .08) this.parentNode.classList.add('square')" onerror="coverFail(this)">` : ''}${extra}</div>`;
 }
 const workCover = (w, extra) => coverHTML(w.title, coverOf(mainEdition(w)), extra);
 const starsText = v => { v = num(v); const full = Math.floor(v), half = v % 1 >= .5; return '★'.repeat(full) + (half ? '½' : '') + '☆'.repeat(5 - full - (half ? 1 : 0)); };
@@ -82,13 +84,14 @@ document.addEventListener('paste', e => {
 /* Fechas imposibles (año 0025, 2927…): se comprueban al salir de la casilla y al guardar, en todos los formularios. */
 const PAST_DATES = ['start', 'finish', 'bought', 'preordered', 'loanDate', 'loanBack', 'date'];
 const DATE_FIELDS = 'input[type=date], input[type=month], input[name=year]';
+// En los retos, el inicio también puede ser futuro.
+const isPastDate = i => i.type === 'date' && PAST_DATES.includes(i.name) && !i.form?.querySelector('[name=end]');
 const shownDate = i => i.offsetParent !== null && !i.disabled;
 function dateProblem(i) {
   if (i.validity?.badInput) return 'La fecha está incompleta o no existe.';
   if (!i.value || (i.name === 'year' && !num(i.value))) return '';
   const now = today(), year = +i.value.slice(0, i.type === 'date' || i.type === 'month' ? i.value.indexOf('-') : undefined), form = i.form;
-  // En los retos, el inicio también puede ser futuro.
-  const past = i.type === 'date' && PAST_DATES.includes(i.name) && !form?.querySelector('[name=end]');
+  const past = isPastDate(i);
   const min = ['published', 'year'].includes(i.name) ? 1400 : 1900, max = +now.slice(0, 4) + (past ? 0 : 10);
   if (!Number.isInteger(year) || year < min || year > max) return `Revisa el año: ${year}. Tiene que estar entre ${min} y ${max}.`;
   if (past && i.value > now) return 'Esta fecha todavía no ha llegado.';
@@ -105,8 +108,22 @@ function checkDate(i) {
   if (text) { const e = document.createElement('small'); e.className = 'dateerr'; e.setAttribute('role', 'alert'); e.textContent = text; i.after(e); }
   return !text;
 }
-// Con un máximo, el navegador no deja escribir años de más de cuatro cifras.
-document.addEventListener('focusin', e => { if (e.target.matches?.('input[type=date]') && !e.target.max) e.target.max = '9999-12-31'; });
+/* Con las flechas y el año vacío, el navegador empieza por el máximo; sin máximo, por el año actual.
+   Las fechas pasadas acaban en este año; las demás van sin máximo (limitaría también el calendario). */
+document.addEventListener('focusin', e => { const i = e.target; if (i.matches?.('input[type=date]') && !i.max && isPastDate(i)) i.max = today().slice(0, 4) + '-12-31'; });
+let beforeUp = null;
+document.addEventListener('keydown', e => {
+  const i = e.target; beforeUp = null; if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  if (i.matches?.('input[type=date]') && e.key === 'ArrowUp' && i.max) beforeUp = { i, value: i.value };
+  if (i.matches?.('input[type=number][name=year]') && !i.value) { e.preventDefault(); i.value = today().slice(0, 4); i.dispatchEvent(new Event('input', { bubbles: true })); }
+});
+document.addEventListener('input', e => {
+  const i = e.target; if (!i.matches?.('input[type=date]') || !i.value) return;
+  // Pasado el máximo, el navegador volvería al año 1: se queda donde estaba.
+  if (beforeUp?.i === i && beforeUp.value && +i.value.slice(0, 4) < +beforeUp.value.slice(0, 4)) i.value = beforeUp.value;
+  // Más de cuatro cifras no es un año.
+  const long = i.value.match(/^(\d{4})\d+(-.*)$/); if (long) i.value = long[1] + long[2];
+}, true);
 document.addEventListener('focusout', e => { if (e.target.matches?.(DATE_FIELDS) && shownDate(e.target)) checkDate(e.target); });
 document.addEventListener('input', e => { if (e.target.matches?.(DATE_FIELDS)) { e.target.removeAttribute('aria-invalid'); (e.target.closest('label') || e.target.parentElement).querySelector('.dateerr')?.remove(); } });
 document.addEventListener('submit', e => {

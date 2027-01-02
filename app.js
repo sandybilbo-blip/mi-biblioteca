@@ -307,7 +307,7 @@ function bind() {
     if (d.author !== undefined) DB.put({ ...authorRecord(d.author), type: 'author', name: authorRecord(d.author)?.name || d.author, bio: t.value });
     if ('key' in d) { store.set('googleKey', t.value.trim()); toast('Clave guardada'); }
     if ('import' in d && t.files[0]) {
-      try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); fixPages(); migrateCollab(); App.refresh(); }
+      try { toast(await importData(JSON.parse(await t.files[0].text()))); fillRatings(); fillDates(); fixPages(); fixCovers(); migrateCollab(); App.refresh(); }
       catch (err) { ask('No se ha podido importar.\n\n' + err.message, { title: 'Importar', yes: 'Entendido', info: true }); }
     }
   });
@@ -341,7 +341,7 @@ function bind() {
   catch { $('#view').innerHTML = '<div class="empty"><b>No se puede abrir el almacenamiento</b>Comprueba que no estés en una ventana privada.</div>'; return; }
   DB.onChange = () => Sync.schedule();
   document.documentElement.style.setProperty('--cover', store.get('size', 150) + 'px');
-  fillRatings(); fillDates(); fixPages(); migrateCollab(); bind(); App.refresh(); Sync.run();
+  fillRatings(); fillDates(); fixPages(); fixCovers(); migrateCollab(); bind(); App.refresh(); Sync.run();
   setInterval(() => Timer.draw(), 1000);
   setInterval(() => { if (!document.hidden) Sync.run(); }, 60000);
   navigator.storage?.persist?.();
